@@ -1,0 +1,18 @@
+{
+    "FileVersion": 3,
+    "Version": 30000,
+    "VersionName": "3.0.0",
+    "FriendlyName": "FlowForge",
+    "Description": "Dynamic spotlights, tiled lighting, shadow scheduling, mutual shadows and world-space fog. Desktop SM5, UE 5.6.",
+    "Category": "Rendering",
+    "CreatedBy": "FlowForge Lab",
+    "CanContainContent": false,
+    "Installed": false,
+    "Modules": [
+        {
+            "Name": "FlowForge",
+            "Type": "Runtime",
+            "LoadingPhase": "PostConfigInit"
+        }
+    ]
+}
