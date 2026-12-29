@@ -1,0 +1,175 @@
+{
+  "engine": "5.6.1-44394996",
+  "source": "Rainidle/UEFluid2DSample@7da7ad0e4acf38dc2a0190ff25022ce8879a7945",
+  "comment": "Each take is an independent fixed-step run. Explosion colors and seeds are not deterministic.",
+  "rate": 60,
+  "baseArgs": "-d3d11 -ForceRes -ResX=1920 -ResY=1080 -windowed -NoSound -NoScreenMessages -FlowRate=60 -FlowWarm=45 -FlowStride=1",
+  "takes": [
+    {
+      "id": "flSpiral",
+      "args": "-FlowMode=2 -FlowRecord=540 -FlowStart=56 -FlowTake -FlowStyle=1 -FlowSimWidth=1152"
+    },
+    {
+      "id": "flCross",
+      "args": "-FlowMode=2 -FlowRecord=270 -FlowStart=64 -FlowStyle=0 -FlowDyeDissipation=0.993 -FlowDyeIntensity=2.0 -FlowNoiseStrength=35 -FlowSimWidth=1056"
+    },
+    {
+      "id": "flBlast",
+      "args": "-FlowMode=1 -FlowRecord=86 -FlowStart=0"
+    },
+    {
+      "id": "flBursts",
+      "args": "-FlowMode=1 -FlowRecord=360 -FlowStart=0 -FlowTake -FlowStyle=1"
+    },
+    {
+      "id": "flBefore",
+      "args": "-FlowMode=3 -FlowRecord=300 -FlowStart=119 -FlowEnable=0"
+    },
+    {
+      "id": "flOriginal",
+      "args": "-FlowMode=3 -FlowRecord=300 -FlowStart=119"
+    },
+    {
+      "id": "flTuned",
+      "args": "-FlowMode=3 -FlowRecord=300 -FlowStart=119 -FlowTake -FlowStyle=0"
+    },
+    {
+      "id": "flGold",
+      "args": "-FlowMode=5 -FlowRecord=267 -FlowStart=8 -FlowTake -FlowStyle=0"
+    },
+    {
+      "id": "flCos",
+      "args": "-FlowMode=5 -FlowRecord=269 -FlowStart=270 -FlowPalette=1 -FlowDyeDissipation=0.98 -FlowMaskShowModel=1 -FlowMaskInkStrength=0.014 -FlowMotionInkStrength=0.10 -FlowDistortion=0.014 -FlowNoiseStrength=22 -FlowDyeIntensity=1.6"
+    },
+    {
+      "id": "flPlumeAlt",
+      "args": "-FlowMode=0 -FlowRecord=255 -FlowStart=122 -FlowStyle=1 -FlowTake"
+    },
+    {
+      "id": "flowPlumeNative",
+      "args": "-FlowMode=0 -FlowRecord=660 -FlowStart=0"
+    }
+  ],
+  "edit": [
+    {
+      "seconds": 0,
+      "title": "开场",
+      "frames": 180,
+      "inputs": [
+        {
+          "id": "flSpiral",
+          "first": 337
+        }
+      ],
+      "layout": "full frame"
+    },
+    {
+      "seconds": 3,
+      "title": "内置彩烟",
+      "frames": 240,
+      "inputs": [
+        {
+          "id": "flowPlumeNative",
+          "first": 122
+        },
+        {
+          "id": "flPlumeAlt",
+          "first": 0
+        }
+      ],
+      "layout": "2 x crop 1232x1080 x=344, scale 960x842"
+    },
+    {
+      "seconds": 7,
+      "title": "中心冲击波",
+      "frames": 72,
+      "inputs": [
+        {
+          "id": "flBlast",
+          "first": 0
+        }
+      ],
+      "layout": "full frame"
+    },
+    {
+      "seconds": 8.2,
+      "title": "连续冲击波",
+      "frames": 360,
+      "inputs": [
+        {
+          "id": "flBursts",
+          "first": 0
+        }
+      ],
+      "layout": "full frame"
+    },
+    {
+      "seconds": 14.2,
+      "title": "双轨拖拽",
+      "frames": 270,
+      "inputs": [
+        {
+          "id": "flCross",
+          "first": 0
+        }
+      ],
+      "layout": "full frame"
+    },
+    {
+      "seconds": 18.7,
+      "title": "三色旋流",
+      "frames": 270,
+      "inputs": [
+        {
+          "id": "flSpiral",
+          "first": 0
+        }
+      ],
+      "layout": "full frame"
+    },
+    {
+      "seconds": 23.2,
+      "title": "角色三栏对照",
+      "frames": 300,
+      "inputs": [
+        {
+          "id": "flBefore",
+          "first": 0
+        },
+        {
+          "id": "flOriginal",
+          "first": 0
+        },
+        {
+          "id": "flTuned",
+          "first": 0
+        }
+      ],
+      "layout": "3 x crop 800x1080 x=656, scale 640x864"
+    },
+    {
+      "seconds": 28.2,
+      "title": "金色尾流",
+      "frames": 264,
+      "inputs": [
+        {
+          "id": "flGold",
+          "first": 0
+        }
+      ],
+      "layout": "full frame"
+    },
+    {
+      "seconds": 32.6,
+      "title": "密度调色",
+      "frames": 264,
+      "inputs": [
+        {
+          "id": "flCos",
+          "first": 0
+        }
+      ],
+      "layout": "full frame"
+    }
+  ]
+}

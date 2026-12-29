@@ -1,0 +1,390 @@
+--- a/Shaders/Fluid2D.usf
++++ b/Shaders/Fluid2D.usf
+@@ -11,6 +11,11 @@
+ 
+ // Shared uniform block. Each entry point uses a subset; the compiler strips the rest,
+ // so unused declarations cost nothing. Names must match the C++ parameter struct members.
++
++// FlowForge 1.1. Opt-in stencil bits: 1 = motion, 2 = dye, 4 = protect.
++Texture2D<uint2> FlowStencil;
++int FlowStencilBit;
++float FlowMaxInk;
+ 
+ Texture2D VelocityTex;        // xy = velocity, cells/second
+ Texture2D SourceTex;          // generic input: the field being advected or forced
+@@ -147,7 +152,13 @@
+ {
+ 	float SceneZ  = SceneDepthTex.SampleLevel(PointClampSampler, SceneUV, 0).r;
+ 	float CustomZ = CustomDepthTex.SampleLevel(PointClampSampler, SceneUV, 0).r;
+-	return (CustomZ > 0.0 && CustomZ + MaskDepthBias >= SceneZ) ? 1.0 : 0.0;
++	if (!(CustomZ > 0.0 && CustomZ + MaskDepthBias >= SceneZ)) return 0.0;
++	if (FlowStencilBit == 0) return 1.0;
++	uint Width, Height;
++	FlowStencil.GetDimensions(Width, Height);
++	uint2 At = min(uint2(saturate(SceneUV) * uint2(Width, Height)), uint2(Width-1, Height-1));
++	uint ID = FlowStencil.Load(int3(At, 0)) STENCIL_COMPONENT_SWIZZLE;
++	return (ID & (uint)FlowStencilBit) != 0 ? 1.0 : 0.0;
+ }
+ 
+ // One-frame screen displacement in viewport UV space. A positive x channel marks pixels
+@@ -409,6 +420,9 @@
+ 		#endif
+     }
+ 
++	// Preserve hue when bounding a bright specular contribution.
++	float Peak = max(Ink.r, max(Ink.g, Ink.b));
++	if (FlowMaxInk > 0.0 && Peak > FlowMaxInk) Ink *= FlowMaxInk / Peak;
+ 	OutColor = float4(Dye.rgb + Ink, Dye.a);
+ }
+ 
+--- a/Source/UEFluid2DSample/Private/Fluid2DShaders.h
++++ b/Source/UEFluid2DSample/Private/Fluid2DShaders.h
+@@ -171,6 +171,8 @@
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferVelocityTex)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepthTex)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CustomDepthTex)
++		SHADER_PARAMETER_RDG_TEXTURE_SRV(Texture2D<uint2>, FlowStencil)
++		SHADER_PARAMETER(int32, FlowStencilBit)
+ 		SHADER_PARAMETER_SAMPLER(SamplerState, BilinearClampSampler)
+ 		SHADER_PARAMETER_SAMPLER(SamplerState, PointClampSampler)
+ 		SHADER_PARAMETER(FVector2f, InvSimResolution)
+@@ -198,6 +200,8 @@
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTex)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepthTex)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CustomDepthTex)
++		SHADER_PARAMETER_RDG_TEXTURE_SRV(Texture2D<uint2>, FlowStencil)
++		SHADER_PARAMETER(int32, FlowStencilBit)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferVelocityTex)
+ 		SHADER_PARAMETER_SAMPLER(SamplerState, BilinearClampSampler)
+ 		SHADER_PARAMETER_SAMPLER(SamplerState, PointClampSampler)
+@@ -209,6 +213,7 @@
+ 		SHADER_PARAMETER(int32, MaskEnabled)
+ 		SHADER_PARAMETER(float, MaskDepthBias)
+ 		SHADER_PARAMETER(float, MaskInkStrength)
++		SHADER_PARAMETER(float, FlowMaxInk)
+ 		SHADER_PARAMETER(float, MotionInkStrength)
+ 		SHADER_PARAMETER(float, RawDeltaTime)
+ 		RENDER_TARGET_BINDING_SLOTS()
+@@ -347,6 +352,8 @@
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, DyeTex)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepthTex)
+ 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CustomDepthTex)
++		SHADER_PARAMETER_RDG_TEXTURE_SRV(Texture2D<uint2>, FlowStencil)
++		SHADER_PARAMETER(int32, FlowStencilBit)
+ 		SHADER_PARAMETER_SAMPLER(SamplerState, BilinearClampSampler)
+ 		SHADER_PARAMETER_SAMPLER(SamplerState, PointClampSampler)
+ 		SHADER_PARAMETER(FVector2f, InvSimResolution)
+--- a/Source/UEFluid2DSample/Private/Fluid2DViewExtension.cpp
++++ b/Source/UEFluid2DSample/Private/Fluid2DViewExtension.cpp
+@@ -18,6 +18,18 @@
+ // Console variables
+ // ---------------------------------------------------------------------------
+ 
++// FlowForge 1.1. Zero-valued controls preserve original behaviour.
++static TAutoConsoleVariable<int32> CVarFlowSteps(TEXT("r.Fluid2DSample.Fixed60"),0,
++	TEXT("Fixed 60 Hz simulation, at most 4 steps per rendered frame."),ECVF_RenderThreadSafe);
++static TAutoConsoleVariable<int32> CVarFlowGroups(TEXT("r.Fluid2DSample.StencilGroups"),0,
++	TEXT("Use CustomStencil bit 1 for motion, 2 for dye, 4 for model protection."),ECVF_RenderThreadSafe);
++static TAutoConsoleVariable<float> CVarFlowMaxInk(TEXT("r.Fluid2DSample.MaxInk"),0.f,
++	TEXT("Maximum peak per step for screen colour injection. Zero disables the bound."),ECVF_RenderThreadSafe);
++static TAutoConsoleVariable<int32> CVarFlowReset(TEXT("r.Fluid2DSample.ResetId"),0,
++	TEXT("Change this value to clear the old screen fields and restart the simulation clock."),ECVF_RenderThreadSafe);
++static TAutoConsoleVariable<int32> CVarFlowTiming(TEXT("r.Fluid2DSample.Profile"),0,
++	TEXT("Log nonblocking GPU samples for the original screen path."),ECVF_RenderThreadSafe);
++
+ static TAutoConsoleVariable<int32> CVarFluid2DEnable(
+ 	TEXT("r.Fluid2DSample.Enable"), 1,
+ 	TEXT("Enable the 2D fluid post process."),
+@@ -262,6 +274,47 @@
+ 	}
+ 
+ 	RDG_EVENT_SCOPE(GraphBuilder, "Fluid2DSample");
++	const int32 ResetId = CVarFlowReset.GetValueOnRenderThread();
++	if (ResetId != LastReset)
++	{
++		LastReset = ResetId;
++		SimSize = FIntPoint::ZeroValue;
++		Accumulator = SimulationTime = 0.;
++		Sequence = 0;
++		LastSimFrame = MAX_uint64;
++		for (int I=0; I<2; ++I)
++		{
++			VelocityRT[I].SafeRelease();
++			PressureRT[I].SafeRelease();
++			DyeRT[I].SafeRelease();
++		}
++	}
++	FRDGTextureSRVRef Stencil = (*Inputs.SceneTextures)->CustomStencilTexture;
++	const bool bFirst = LastSimFrame != GFrameCounterRenderThread;
++	const bool bFixed = CVarFlowSteps.GetValueOnRenderThread() != 0;
++	const double Step = 1.0/60.0;
++	int32 Steps = bFirst ? 1 : 0;
++	if (bFirst)
++	{
++		LastSimFrame = GFrameCounterRenderThread;
++		if (bFixed)
++		{
++			Accumulator += FMath::Clamp(double(View.Family->Time.GetDeltaWorldTimeSeconds()), 0., 4.*Step);
++			Steps = FMath::Min(4, FMath::FloorToInt(Accumulator/Step + 1.e-6));
++			Accumulator = FMath::Max(0., Accumulator - Steps*Step);
++		}
++		else Accumulator = 0.;
++	}
++	if (!Steps && !VelocityRT[VelocityIdx]) return;
++	// Timings are only labelled per pass when the frame contains exactly one step.
++	auto* Meter = Timer.Poll(Steps==1 && CVarFlowTiming.GetValueOnRenderThread()!=0,
++		[](const FTimer::FRecord& R, const uint32* US)
++		{
++			UE_LOG(LogTemp,Display,TEXT("FF_SCREEN,%u,%d,%d,%d,%d,%d,%u,%u,%u,%u"),
++				R.Frame,R.Step,R.Extent.X,R.Extent.Y,R.Grid.X,R.Grid.Y,US[0],US[1],US[2],US[3]);
++		});
++	if (Meter) { Meter->Extent=ViewRect.Size(); Meter->Step=Sequence; }
++	FTimer::Stamp(GraphBuilder,Meter,0);
+ 
+ 	// The composite writes scene colour while also reading it, and a texture cannot be an
+ 	// SRV and a render target at once, hence the copy. Only the view rect is copied; the
+@@ -285,12 +338,17 @@
+ 	FRDGTextureRef CustomDepth = (*Inputs.SceneTextures)->CustomDepthTexture;
+ 	FRDGTextureRef SceneVelocity = (*Inputs.SceneTextures)->GBufferVelocityTexture;
+ 
+-	// The first view rendered this frame advances the simulation.
+-	if (LastSimFrame != GFrameCounterRenderThread)
+-	{
+-		LastSimFrame = GFrameCounterRenderThread;
+-		StepSimulation(GraphBuilder, View, SceneColorCopy, SceneDepth, CustomDepth, SceneVelocity, ViewRect);
+-	}
++	FTimer::Stamp(GraphBuilder,Meter,1);
++	for (int32 I=0; I<Steps; ++I)
++	{
++		// The queues are drained inside StepSimulation, so impulses are consumed once.
++		StepSimulation(GraphBuilder, View, SceneColorCopy, SceneDepth, CustomDepth, SceneVelocity, ViewRect,
++			Stencil,bFixed ? float(Step) : 0.f,Meter);
++		SimulationTime += Step;
++		++Sequence;
++	}
++	if (Meter) Meter->Grid=SimSize;
++	FTimer::Stamp(GraphBuilder,Meter,3);
+ 
+ 	if (!VelocityRT[VelocityIdx].IsValid() || !DyeRT[DyeIdx].IsValid())
+ 	{
+@@ -311,6 +369,8 @@
+ 	Params->DyeTex = GraphBuilder.RegisterExternalTexture(DyeRT[DyeIdx]);
+ 	Params->SceneDepthTex = bCompositeMask ? SceneDepth : SceneColorCopy;
+ 	Params->CustomDepthTex = bCompositeMask ? CustomDepth : SceneColorCopy;
++	Params->FlowStencil = Stencil;
++	Params->FlowStencilBit = CVarFlowGroups.GetValueOnRenderThread() ? 4 : 0;
+ 	Params->BilinearClampSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+ 	Params->PointClampSampler = TStaticSamplerState<SF_Point, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+ 	Params->InvSimResolution = FVector2f(1.0f / FMath::Max(SimSize.X, 1), 1.0f / FMath::Max(SimSize.Y, 1));
+@@ -333,10 +393,12 @@
+ 	FPixelShaderUtils::AddFullscreenPass(
+ 		GraphBuilder, ShaderMap, RDG_EVENT_NAME("Fluid2D Composite"),
+ 		CompositePS, Params, ViewRect);
++	FTimer::Stamp(GraphBuilder,Meter,4);
+ }
+ 
+ void FFluid2DViewExtension::StepSimulation(FRDGBuilder& GraphBuilder, const FSceneView& View, FRDGTextureRef SceneColorCopy,
+-	FRDGTextureRef SceneDepth, FRDGTextureRef CustomDepth, FRDGTextureRef SceneVelocity, const FIntRect& ViewRect)
++	FRDGTextureRef SceneDepth, FRDGTextureRef CustomDepth, FRDGTextureRef SceneVelocity, const FIntRect& ViewRect,
++	FRDGTextureSRVRef Stencil, float FixedStep, FTimer::FRecord* Meter)
+ {
+ 	const FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIFeatureLevel);
+ 	FRHISamplerState* Bilinear = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+@@ -410,10 +472,11 @@
+ 	{
+ 		RawDt = 1.0f / 60.0f;
+ 	}
+-	RawDt = FMath::Min(RawDt, 1.0f / 30.0f);
++	RawDt = FMath::Min(RawDt, FixedStep>0.f ? 1.0f/15.0f : 1.0f/30.0f);
+ 	// Half steps keep advection stable at the grid resolutions used here. RawDt is kept
+ 	// separately because motion vectors are a displacement over one full frame.
+-	const float Dt = RawDt * 0.5f;
++	const float Dt = (FixedStep>0.f ? FixedStep : RawDt) * 0.5f;
++	const float Clock = FixedStep>0.f ? float(SimulationTime) : View.Family->Time.GetWorldTimeSeconds();
+ 
+ 	const float SimWidthF = (float)SimSize.X;
+ 	const float HalfRDX = 0.5f / SimWidthF;
+@@ -494,7 +557,7 @@
+ 
+ 	if (CVarFluid2DDemoEmitter.GetValueOnRenderThread() != 0)
+ 	{
+-		const float T = View.Family->Time.GetWorldTimeSeconds();
++		const float T = Clock;
+ 
+ 		FFluid2DImpulse Plume;
+ 		const FVector2f Pos(0.5f + 0.2f * FMath::Sin(T * 0.7f), 0.85f);
+@@ -651,7 +714,7 @@
+ 		P->NoiseScale = CVarFluid2DNoiseScale.GetValueOnRenderThread();
+ 		P->NoiseSpeed = CVarFluid2DNoiseSpeed.GetValueOnRenderThread();
+ 		P->NoiseStrength = CVarFluid2DNoiseStrength.GetValueOnRenderThread();
+-		P->Time = View.Family->Time.GetWorldTimeSeconds();
++		P->Time = Clock;
+ 		P->RenderTargets[0] = FRenderTargetBinding(Velocity[1 - VelocityIdx], ERenderTargetLoadAction::ENoAction);
+ 		FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Fluid2D NoiseForce"), PS, P, SimRect);
+ 		VelocityIdx = 1 - VelocityIdx;
+@@ -680,6 +743,8 @@
+ 			// to a live resource, so scene colour stands in.
+ 			P->SceneDepthTex = bMotionMasked ? SceneDepth : SceneColorCopy;
+ 			P->CustomDepthTex = bMotionMasked ? CustomDepth : SceneColorCopy;
++			P->FlowStencil = Stencil;
++			P->FlowStencilBit = CVarFlowGroups.GetValueOnRenderThread() ? 1 : 0;
+ 			P->BilinearClampSampler = Bilinear;
+ 			P->PointClampSampler = PointClamp;
+ 			P->InvSimResolution = InvSim;
+@@ -709,6 +774,9 @@
+ 			P->SceneColorTex = SceneColorCopy;
+ 			P->SceneDepthTex = bMask ? SceneDepth : SceneColorCopy;
+ 			P->CustomDepthTex = bMask ? CustomDepth : SceneColorCopy;
++			P->FlowStencil = Stencil;
++			P->FlowStencilBit = CVarFlowGroups.GetValueOnRenderThread() ? 2 : 0;
++			P->FlowMaxInk = CVarFlowMaxInk.GetValueOnRenderThread();
+ 			P->GBufferVelocityTex = (MotionInk > 0.0f) ? SceneVelocity : SceneColorCopy;
+ 			P->BilinearClampSampler = Bilinear;
+ 			P->PointClampSampler = PointClamp;
+@@ -767,6 +835,7 @@
+ 	// The compute path is the default; the pixel path is kept for comparison and makes a
+ 	// straightforward A/B in a GPU capture.
+ 	// -----------------------------------------------------------------------
++	FTimer::Stamp(GraphBuilder,Meter,2);
+ 	const int32 Iterations = FMath::Clamp(CVarFluid2DPressureIterations.GetValueOnRenderThread(), 1, 100);
+ 	FRDGTextureRef Divergence = GraphBuilder.CreateTexture(PressureDesc, TEXT("Fluid2D.Divergence"));
+ 	const FIntPoint SimBounds(SimSize.X - 1, SimSize.Y - 1);
+--- a/Source/UEFluid2DSample/Private/Fluid2DViewExtension.h
++++ b/Source/UEFluid2DSample/Private/Fluid2DViewExtension.h
+@@ -3,6 +3,7 @@
+ #include "CoreMinimal.h"
+ #include "SceneViewExtension.h"
+ #include "RendererInterface.h"
++#include "ScreenPassTimer.h"
+ 
+ // A single force and dye injection along the path a point travelled during one frame.
+ // UVs are viewport space, 0-1, origin top-left.
+@@ -67,9 +68,17 @@
+ 	void EnqueueWorldExplosion(const FFluid2DWorldExplosion& Explosion);
+ 
+ private:
+-	// Builds one frame of simulation.
++	// FlowForge 1.1. Fixed steps are opt-in. The stock path remains the default.
++	using FTimer = Fluid2DTiming::TPassTimer<5>;
++	FTimer Timer;
++	double Accumulator = 0.0;
++	double SimulationTime = 0.0;
++	int32 LastReset = -1;
++	int32 Sequence = 0;
++	// Builds one step of simulation. Motion vectors still span the full rendered frame.
+ 	void StepSimulation(FRDGBuilder& GraphBuilder, const FSceneView& View, FRDGTextureRef SceneColorCopy,
+-		FRDGTextureRef SceneDepth, FRDGTextureRef CustomDepth, FRDGTextureRef SceneVelocity, const FIntRect& ViewRect);
++		FRDGTextureRef SceneDepth, FRDGTextureRef CustomDepth, FRDGTextureRef SceneVelocity, const FIntRect& ViewRect,
++		FRDGTextureSRVRef Stencil, float FixedStep, FTimer::FRecord* Meter);
+ 
+ 	FCriticalSection ImpulseLock;
+ 	TArray<FFluid2DImpulse> PendingImpulses;
+--- a/Source/UEFluid2DSample/UEFluid2DSample.Build.cs
++++ b/Source/UEFluid2DSample/UEFluid2DSample.Build.cs
+@@ -25,5 +25,11 @@
+ 		// FPostProcessingInputs and FViewInfo, both needed by PrePostProcessPass_RenderThread,
+ 		// live in the Renderer module's private directory and have no public header yet.
+ 		PrivateIncludePaths.Add(Path.Combine(Path.GetFullPath(Target.RelativeEnginePath), "Source/Runtime/Renderer/Private"));
++		// UE 5.6 keeps PostProcess/PostProcessInputs.h under Renderer/Internal.
++		string Internal = Path.Combine(EngineDirectory, "Source", "Runtime", "Renderer", "Internal");
++		if (Directory.Exists(Internal))
++		{
++			PrivateIncludePaths.Add(Internal);
++		}
+ 	}
+ }
+--- /dev/null
++++ b/Source/UEFluid2DSample/Private/ScreenPassTimer.h
+@@ -0,0 +1,92 @@
++#pragma once
++
++#include "CoreMinimal.h"
++#include "DynamicRHI.h"
++#include "RHI.h"
++#include "RHICommandList.h"
++#include "RenderGraphBuilder.h"
++
++// Render-thread only. Do not wait for the driver, and do not recycle an in-flight query.
++// The intervals include GPU stalls, barriers and intervening work on this queue.
++namespace Fluid2DTiming
++{
++    template<int32 N>
++    class TPassTimer
++    {
++    public:
++        struct FRecord
++        {
++            FRenderQueryRHIRef Query[N];
++            uint32 Frame = 0;
++            int32 Step = 0;
++            bool bPending = false;
++            int32 Tag = 0;
++            FIntPoint Extent = FIntPoint::ZeroValue;
++            FIntPoint Grid = FIntPoint::ZeroValue;
++        };
++
++        template<typename FOnResult>
++        FRecord* Poll(bool bEnable, FOnResult OnResult)
++        {
++            if (!bEnable && !bActive) return nullptr;
++            if (!GDynamicRHI || !GSupportsTimestampRenderQueries ||
++                (GDynamicRHI->GetInterfaceType() != ERHIInterfaceType::D3D11 &&
++                 GDynamicRHI->GetInterfaceType() != ERHIInterfaceType::D3D12))
++                return nullptr;
++            const uint32 Frame = GFrameNumberRenderThread;
++            FRecord* Available = nullptr;
++            bActive = false;
++            for (auto& Record : Records)
++            {
++                if (Record.bPending && Frame - Record.Frame >= 8)
++                {
++                    uint64 Time[N] = {};
++                    bool bComplete = true;
++                    for (int32 I=N-1; I>=0; --I)
++                    {
++                        if (!RHIGetRenderQueryResult(Record.Query[I], Time[I], false))
++                        {
++                            bComplete = false;
++                            break;
++                        }
++                    }
++                    if (bComplete)
++                    {
++                        Record.bPending = false;
++                        uint32 US[N-1] = {};
++                        bool bValid = Time[0] > 0;
++                        for (int32 I=1; I<N; ++I)
++                        {
++                            bValid &= Time[I]>=Time[I-1];
++                            US[I-1] = uint32(Time[I]-Time[I-1]);
++                        }
++                        if (bValid) OnResult(Record, US);
++                    }
++                }
++                bActive |= Record.bPending;
++                if (!Available && !Record.bPending) Available = &Record;
++            }
++            if (!bEnable || !Available) return nullptr;
++            for (auto& Q : Available->Query)
++            {
++                if (!Q.IsValid()) Q = RHICreateRenderQuery(RQT_AbsoluteTime);
++                if (!Q.IsValid()) return nullptr;
++            }
++            Available->Frame = Frame;
++            Available->bPending = bActive = true;
++            return Available;
++        }
++
++        static void Stamp(FRDGBuilder& Graph, const FRecord* Record, int32 Index)
++        {
++            if (!Record) return;
++            check(Index>=0 && Index<N);
++            Graph.AddPass(RDG_EVENT_NAME("Timing.Marker[%d]", Index), ERDGPassFlags::None,
++                [Q=Record->Query[Index]](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Q); });
++        }
++
++    private:
++        FRecord Records[32];
++        bool bActive = false;
++    };
++}

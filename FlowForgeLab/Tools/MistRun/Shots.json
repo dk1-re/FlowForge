@@ -1,0 +1,126 @@
+{
+  "default": {
+    "w": 1920,
+    "quality": 2,
+    "mode": 7,
+    "rate": 60,
+    "warm": 40,
+    "aa": 1,
+    "start": -1.36,
+    "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=4"
+  },
+  "variants": {
+    "off": "-NoWake",
+    "unlit": "-LampNoFog",
+    "dry": "-NoMist"
+  },
+  "shots": {
+    "Lap": {
+      "w": 2560,
+      "take": 0,
+      "step": 30,
+      "count": 894,
+      "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=4 -ForgeSamples=82 -ForgeScale=3 -Sunset -WakeDetail=1.05 -WakeSource=.82 -WakeGain=.82 -WakeDecay=1.37 -WakeOpacity=.92 -WakeLift=.98 -ForgeDetail=.8 -ShaftGain=1.19 -RunRim=1.16 -RunBloom=.205"
+    },
+    "Directed": {
+      "w": 2880,
+      "take": 28,
+      "step": 73,
+      "count": 1788,
+      "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=0 -ForgeSamples=90 -ForgeScale=3 -WakeDetail=1.05 -WakeSource=.82 -WakeGain=.82 -WakeDecay=1.37 -WakeOpacity=.92 -WakeLift=.98 -ForgeDetail=.8 -ShaftGain=1.19 -RunRim=1.16 -RunBloom=.205"
+    },
+    "Full": {
+      "w": 1536,
+      "take": 0,
+      "step": 89,
+      "start": -1.36,
+      "count": 240,
+      "stride": 2,
+      "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=4 -ForgeSamples=76 -WakeDetail=1.05 -WakeSource=.82 -WakeGain=.82 -WakeDecay=1.37 -WakeOpacity=.92 -WakeLift=.98 -ForgeDetail=.8 -ShaftGain=1.19 -RunRim=1.16 -RunBloom=.205"
+    },
+    "NoWake": {
+      "w": 1536,
+      "take": 0,
+      "step": 89,
+      "start": -1.36,
+      "count": 240,
+      "stride": 2,
+      "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=4 -ForgeSamples=76 -WakeDetail=1.05 -WakeSource=.82 -WakeGain=.82 -WakeDecay=1.37 -WakeOpacity=.92 -WakeLift=.98 -ForgeDetail=.8 -ShaftGain=1.19 -RunRim=1.16 -RunBloom=.205",
+      "variant": "off"
+    },
+    "NoBeam": {
+      "w": 1536,
+      "take": 0,
+      "step": 89,
+      "start": -1.36,
+      "count": 240,
+      "stride": 2,
+      "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=4 -ForgeSamples=76 -WakeDetail=1.05 -WakeSource=.82 -WakeGain=.82 -WakeDecay=1.37 -WakeOpacity=.92 -WakeLift=.98 -ForgeDetail=.8 -ShaftGain=1.19 -RunRim=1.16 -RunBloom=.205",
+      "variant": "unlit"
+    },
+    "NoMist": {
+      "w": 1536,
+      "take": 0,
+      "step": 89,
+      "start": -1.36,
+      "count": 240,
+      "stride": 2,
+      "extra": "-MistRun -Night -LampList=4 -ShadowPolicy=0 -LampFog=4 -ForgeSamples=76 -WakeDetail=1.05 -WakeSource=.82 -WakeGain=.82 -WakeDecay=1.37 -WakeOpacity=.92 -WakeLift=.98 -ForgeDetail=.8 -ShaftGain=1.19 -RunRim=1.16 -RunBloom=.205",
+      "variant": "dry"
+    }
+  },
+  "films": {
+    "Showcase": {
+      "size": [
+        1920,
+        1080
+      ],
+      "fps": 60,
+      "crf": 14,
+      "preset": "slow",
+      "cuts": [
+        [
+          "Directed"
+        ]
+      ]
+    },
+    "Run": {
+      "size": [
+        1920,
+        1080
+      ],
+      "fps": 60,
+      "crf": 15,
+      "preset": "medium",
+      "cuts": [
+        [
+          "Lap"
+        ]
+      ]
+    },
+    "Layers": {
+      "size": [
+        1280,
+        720
+      ],
+      "fps": 30,
+      "crf": 14,
+      "preset": "medium",
+      "quad": true,
+      "cuts": [
+        [
+          "Full"
+        ],
+        [
+          "NoWake"
+        ],
+        [
+          "NoBeam"
+        ],
+        [
+          "NoMist"
+        ]
+      ]
+    }
+  }
+}

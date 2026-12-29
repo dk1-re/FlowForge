@@ -1,0 +1,6 @@
+		// UE 5.6 keeps PostProcess/PostProcessInputs.h under Renderer/Internal.
+		string Internal = Path.Combine(EngineDirectory, "Source", "Runtime", "Renderer", "Internal");
+		if (Directory.Exists(Internal))
+		{
+			PrivateIncludePaths.Add(Internal);
+		}
