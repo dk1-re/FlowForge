@@ -1,0 +1,22 @@
+float3 D=normalize(-TowardEye);
+float3 warm=float3(2.4,1.17,.47);
+float3 cold=float3(.082,.182,.38);
+float h=saturate(.53-D.z*2.8);
+float sundot=saturate(dot(D,normalize(float3(.48,-.83,.22))));
+float3 day=lerp(cold,warm*.62,h*h) + warm*(.25+3*pow(sundot,85))*pow(sundot,5);
+[branch] if(Nightfall<=.0001) return day;
+float3 moon=normalize(float3(.46,-.81,.315));
+float separation=length(D-moon);
+float3 night=lerp(float3(.013,.029,.124),float3(.293,.224,.42),pow(saturate(1.-D.z*2.1),3.));
+night+=float3(.31,.48,1.)*(.058/(.38+separation*separation*47.)+exp2(-separation*30.)*.78);
+night+=float3(1.86,2.12,2.92)*(1.-smoothstep(.044,.046,separation));
+// Low-amplitude, direction-locked stars. Fade points smaller than one pixel.
+float3 coord=D*53.;
+float3 key=frac(floor(coord)*float3(.1031,.1137,.1378));
+key+=dot(key,key.yzx+19.19);
+float t=frac((key.x+key.y)*key.z);
+float3 d=frac(coord)-.5;
+float w=clamp(fwidth(length(d))*.51,.023,.34);
+float glint=(1.-smoothstep(.048-w,.048+w,length(d)))*saturate(.072/w);
+night+=glint*step(.73,t)*smoothstep(.08,.28,D.z)*float3(.82,.88,1.8);
+return lerp(day,night,saturate(Nightfall));
