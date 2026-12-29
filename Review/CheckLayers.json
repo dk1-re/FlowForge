@@ -1,0 +1,504 @@
+{
+  "configuration": {
+    "binary": "bbf38571dfa2ee72a3ea9b8b6c274c75948cfe81f8d089ed419c25a59449afbd",
+    "api": "D3D11",
+    "device": "Intel(R) UHD Graphics 770",
+    "shader": "SM5",
+    "lattice": "240x96x28",
+    "corrected": true,
+    "steps": 338,
+    "images": 5,
+    "arguments": [
+      "-windowed",
+      "-RenderOffscreen",
+      "-NoVSync",
+      "-ForceRes",
+      "-NoScreenMessages",
+      "-d3d11",
+      "-notraceserver",
+      "-NoSplash",
+      "-NoLoadingScreen",
+      "-unattended",
+      "-NoSound",
+      "-NoAnalytics",
+      "-NoHMD",
+      "-stdout",
+      "-FullStdOutLogOutput",
+      "-ResX=960",
+      "-ResY=540",
+      "-FlowMode=7",
+      "-ForgeAA=1",
+      "-ForgeTake=0",
+      "-ForgePath=3",
+      "-ForgeQuality=1",
+      "-FlowWarm=30",
+      "-DuetStart=-0.51",
+      "-FlowStart=96",
+      "-FlowRate=60",
+      "-FlowClean",
+      "-FlowRecord=5",
+      "-FlowStride=60",
+      "-MistRun",
+      "-Night",
+      "-LampFog=3",
+      "-LampList=4",
+      "-ShadowPolicy=0",
+      "-LampAudit"
+    ]
+  },
+  "variants": {
+    "Full": [
+      "-windowed",
+      "-RenderOffscreen",
+      "-NoVSync",
+      "-ForceRes",
+      "-NoScreenMessages",
+      "-d3d11",
+      "-notraceserver",
+      "-NoSplash",
+      "-NoLoadingScreen",
+      "-unattended",
+      "-NoSound",
+      "-NoAnalytics",
+      "-NoHMD",
+      "-stdout",
+      "-FullStdOutLogOutput",
+      "-ResX=960",
+      "-ResY=540",
+      "-FlowMode=7",
+      "-ForgeAA=1",
+      "-ForgeTake=0",
+      "-ForgePath=3",
+      "-ForgeQuality=1",
+      "-FlowWarm=30",
+      "-DuetStart=-0.51",
+      "-FlowStart=96",
+      "-FlowRate=60",
+      "-FlowClean",
+      "-FlowRecord=5",
+      "-FlowStride=60",
+      "-MistRun",
+      "-Night",
+      "-LampFog=3",
+      "-LampList=4",
+      "-ShadowPolicy=0",
+      "-LampAudit"
+    ],
+    "NoWake": [
+      "-windowed",
+      "-RenderOffscreen",
+      "-NoVSync",
+      "-ForceRes",
+      "-NoScreenMessages",
+      "-d3d11",
+      "-notraceserver",
+      "-NoSplash",
+      "-NoLoadingScreen",
+      "-unattended",
+      "-NoSound",
+      "-NoAnalytics",
+      "-NoHMD",
+      "-stdout",
+      "-FullStdOutLogOutput",
+      "-ResX=960",
+      "-ResY=540",
+      "-FlowMode=7",
+      "-ForgeAA=1",
+      "-ForgeTake=0",
+      "-ForgePath=3",
+      "-ForgeQuality=1",
+      "-FlowWarm=30",
+      "-DuetStart=-0.51",
+      "-FlowStart=96",
+      "-FlowRate=60",
+      "-FlowClean",
+      "-FlowRecord=5",
+      "-FlowStride=60",
+      "-MistRun",
+      "-Night",
+      "-LampFog=3",
+      "-LampList=4",
+      "-ShadowPolicy=0",
+      "-LampAudit",
+      "-NoWake"
+    ],
+    "NoMist": [
+      "-windowed",
+      "-RenderOffscreen",
+      "-NoVSync",
+      "-ForceRes",
+      "-NoScreenMessages",
+      "-d3d11",
+      "-notraceserver",
+      "-NoSplash",
+      "-NoLoadingScreen",
+      "-unattended",
+      "-NoSound",
+      "-NoAnalytics",
+      "-NoHMD",
+      "-stdout",
+      "-FullStdOutLogOutput",
+      "-ResX=960",
+      "-ResY=540",
+      "-FlowMode=7",
+      "-ForgeAA=1",
+      "-ForgeTake=0",
+      "-ForgePath=3",
+      "-ForgeQuality=1",
+      "-FlowWarm=30",
+      "-DuetStart=-0.51",
+      "-FlowStart=96",
+      "-FlowRate=60",
+      "-FlowClean",
+      "-FlowRecord=5",
+      "-FlowStride=60",
+      "-MistRun",
+      "-Night",
+      "-LampFog=3",
+      "-LampList=4",
+      "-ShadowPolicy=0",
+      "-LampAudit",
+      "-NoMist"
+    ],
+    "NoBeam": [
+      "-windowed",
+      "-RenderOffscreen",
+      "-NoVSync",
+      "-ForceRes",
+      "-NoScreenMessages",
+      "-d3d11",
+      "-notraceserver",
+      "-NoSplash",
+      "-NoLoadingScreen",
+      "-unattended",
+      "-NoSound",
+      "-NoAnalytics",
+      "-NoHMD",
+      "-stdout",
+      "-FullStdOutLogOutput",
+      "-ResX=960",
+      "-ResY=540",
+      "-FlowMode=7",
+      "-ForgeAA=1",
+      "-ForgeTake=0",
+      "-ForgePath=3",
+      "-ForgeQuality=1",
+      "-FlowWarm=30",
+      "-DuetStart=-0.51",
+      "-FlowStart=96",
+      "-FlowRate=60",
+      "-FlowClean",
+      "-FlowRecord=5",
+      "-FlowStride=60",
+      "-MistRun",
+      "-Night",
+      "-LampFog=3",
+      "-LampList=4",
+      "-ShadowPolicy=0",
+      "-LampAudit",
+      "-LampNoFog"
+    ]
+  },
+  "frames": [
+    {
+      "index": 0,
+      "hashes": {
+        "Full": "4cae6bcdc06e59f01433219877ac4b68423fa76aae9f23b8d24ac23a6f2b2d85",
+        "NoWake": "2e4bbc193e36d63545db17051af2d42cb5e1d4a454f1bb1ccaef7032f34d46b1",
+        "NoMist": "a3efe11642514a8bbb523dec0e816cd2f88bc7f0f22b60d6048b51706748ed0f",
+        "NoBeam": "d4865972242624e9a4fca5cffbd4aa85ba4933a9c2b2597a0b9b869136112371"
+      },
+      "difference": {
+        "NoWake": {
+          "changed": 0.158306,
+          "rgb8": 5.442379,
+          "airLinear": 0.031429,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.01467
+        },
+        "NoMist": {
+          "changed": 0.953802,
+          "rgb8": 46.534595,
+          "airLinear": 0.140275,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.554533
+        },
+        "NoBeam": {
+          "changed": 0.591782,
+          "rgb8": 12.229626,
+          "airLinear": 0.033701,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.0
+        }
+      },
+      "transmissionPercentiles": [
+        0.0029,
+        0.3425,
+        0.9019
+      ],
+      "wake": {
+        "ice": {
+          "pixels": 11200,
+          "fraction": 0.021605,
+          "centerUV": [
+            0.4654,
+            0.582
+          ],
+          "height90": 0.2981
+        },
+        "ember": {
+          "pixels": 36458,
+          "fraction": 0.070328,
+          "centerUV": [
+            0.6833,
+            0.5778
+          ],
+          "height90": 0.4407
+        }
+      }
+    },
+    {
+      "index": 1,
+      "hashes": {
+        "Full": "f4e88efb6c07484191f21801536465e5d1d0cd19e61bffc87ed449808eea3836",
+        "NoWake": "466033c97e176f0813260542ade6721a68f072c750e82f008871bd4c2d36ca1e",
+        "NoMist": "16418ca1073466fab9467b198bcca2c9964144ae94696d471c9b066804c2d6a2",
+        "NoBeam": "21dc9c18bef75b850ca58197b8325b73644df299a973a66681c42df8a3824700"
+      },
+      "difference": {
+        "NoWake": {
+          "changed": 0.188183,
+          "rgb8": 6.236674,
+          "airLinear": 0.037731,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.021554
+        },
+        "NoMist": {
+          "changed": 0.959315,
+          "rgb8": 55.991995,
+          "airLinear": 0.169032,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.563778
+        },
+        "NoBeam": {
+          "changed": 0.870367,
+          "rgb8": 22.894753,
+          "airLinear": 0.061887,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.0
+        }
+      },
+      "transmissionPercentiles": [
+        0.0033,
+        0.3328,
+        0.8618
+      ],
+      "wake": {
+        "ice": {
+          "pixels": 21069,
+          "fraction": 0.040642,
+          "centerUV": [
+            0.4366,
+            0.6245
+          ],
+          "height90": 0.4
+        },
+        "ember": {
+          "pixels": 37134,
+          "fraction": 0.071632,
+          "centerUV": [
+            0.695,
+            0.5658
+          ],
+          "height90": 0.5148
+        }
+      }
+    },
+    {
+      "index": 2,
+      "hashes": {
+        "Full": "34c72b667b07033750e03d8805ed699f999a3c5b1e0a73b91b253c4a78ce8701",
+        "NoWake": "32316d3a4796db67f3074654106a71af53886f8e343813f0adddf9b9585492c5",
+        "NoMist": "d1b655a781a0805e4a3c2e51645b1e49e50db277201342c5594525adab922b64",
+        "NoBeam": "5e88335c2758610f83a7abbb8680449501e2ead44e90ae8a0918260f94630d4b"
+      },
+      "difference": {
+        "NoWake": {
+          "changed": 0.157593,
+          "rgb8": 4.391806,
+          "airLinear": 0.019074,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.008255
+        },
+        "NoMist": {
+          "changed": 0.976146,
+          "rgb8": 60.055543,
+          "airLinear": 0.194929,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.650133
+        },
+        "NoBeam": {
+          "changed": 0.782477,
+          "rgb8": 19.928955,
+          "airLinear": 0.051011,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 1e-06
+        }
+      },
+      "transmissionPercentiles": [
+        0.0029,
+        0.1097,
+        0.8115
+      ],
+      "wake": {
+        "ice": {
+          "pixels": 9012,
+          "fraction": 0.017384,
+          "centerUV": [
+            0.4515,
+            0.5796
+          ],
+          "height90": 0.3574
+        },
+        "ember": {
+          "pixels": 39011,
+          "fraction": 0.075253,
+          "centerUV": [
+            0.6897,
+            0.5568
+          ],
+          "height90": 0.4463
+        }
+      }
+    },
+    {
+      "index": 3,
+      "hashes": {
+        "Full": "1458006ceff1d1081dad5fb009baf0412bb6cae1124bfdee42774355711de67b",
+        "NoWake": "b7339d760e9c63f97e26708d6ffeeb980d634ef2960a57ce992748b7e7d51c33",
+        "NoMist": "255ffc400e2cfa02fb8a43a3cba03d6780c94f24e43d3058d9074c678c920b79",
+        "NoBeam": "65722f71acab17a6cb6f51ff4ee2bda2ac0e6db97e71f9364cb585e78c37f320"
+      },
+      "difference": {
+        "NoWake": {
+          "changed": 0.134734,
+          "rgb8": 2.194138,
+          "airLinear": 0.007889,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.003679
+        },
+        "NoMist": {
+          "changed": 0.977224,
+          "rgb8": 60.894226,
+          "airLinear": 0.17677,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.632519
+        },
+        "NoBeam": {
+          "changed": 0.725868,
+          "rgb8": 22.377029,
+          "airLinear": 0.05803,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 1e-06
+        }
+      },
+      "transmissionPercentiles": [
+        0.0028,
+        0.1948,
+        0.7915
+      ],
+      "wake": {
+        "ice": {
+          "pixels": 3736,
+          "fraction": 0.007207,
+          "centerUV": [
+            0.437,
+            0.6586
+          ],
+          "height90": 0.2556
+        },
+        "ember": {
+          "pixels": 27892,
+          "fraction": 0.053804,
+          "centerUV": [
+            0.7105,
+            0.6222
+          ],
+          "height90": 0.3296
+        }
+      }
+    },
+    {
+      "index": 4,
+      "hashes": {
+        "Full": "cc5687af9099558dc3d9d0428c571ccec03181074f3df58a07ff790d23a61424",
+        "NoWake": "e0e82ca194d57a3e9eada994f2bea542e1cbc7c9e214c775886854985e52a704",
+        "NoMist": "c6c342cf2e3940b3f3ef651f4ea6736e399f8ac5464538cb0eda2ca91eaecb85",
+        "NoBeam": "ab912cfa131c90113632231f57e6a25815b340a0624b1bf995cd78b2d19f939a"
+      },
+      "difference": {
+        "NoWake": {
+          "changed": 0.099911,
+          "rgb8": 1.80164,
+          "airLinear": 0.007138,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.004694
+        },
+        "NoMist": {
+          "changed": 0.986543,
+          "rgb8": 59.012007,
+          "airLinear": 0.146598,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.617147
+        },
+        "NoBeam": {
+          "changed": 0.535943,
+          "rgb8": 17.988639,
+          "airLinear": 0.045278,
+          "opaqueLinear": 0.0,
+          "maxOpaque": 0.0,
+          "transmissionDelta": 0.0
+        }
+      },
+      "transmissionPercentiles": [
+        0.0145,
+        0.2671,
+        0.8838
+      ],
+      "wake": {
+        "ice": {
+          "pixels": 3028,
+          "fraction": 0.005841,
+          "centerUV": [
+            0.3484,
+            0.5
+          ],
+          "height90": 0.1481
+        },
+        "ember": {
+          "pixels": 18200,
+          "fraction": 0.035108,
+          "centerUV": [
+            0.6145,
+            0.459
+          ],
+          "height90": 0.313
+        }
+      }
+    }
+  ]
+}

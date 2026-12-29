@@ -1,0 +1,59 @@
+{
+  "mode": "UE 5.6.1 Win64 -game vs Development Win64. Project copied without Saved or Intermediate. SM5, 1280x720, 1/60 s.",
+  "logSHA256": "a2e82a2d4a2703cf4e0515660941be8d4090be6de976c35ec612b6ddb65c7d8b",
+  "projectFiles": 166,
+  "editorTarget": "127a1181537fe6f2dbdefcb39b3c60be85ab4aa408ff4420ad4bae7ea7771efc",
+  "modules": {
+    "Binaries/Win64/UnrealEditor-FlowForgeLab.dll": "24c538c1152eb0878d72b486d9b17ab82381966d918f7cc6e4b434f16532c4b1",
+    "Binaries/Win64/UnrealEditor-FlowTools.dll": "d884e1936c6be24db84351772716c22ba106ee732ff5c013fe40a4052f776b0c",
+    "Binaries/Win64/UnrealEditor.modules": "33764247e344ed7f9cfa3acfb9e200b71243db1bb942694410fd378bc91e3841",
+    "Plugins/FlowForge/Binaries/Win64/UnrealEditor-FlowForge.dll": "a59a01f5635ee710b662f3b2abe2b161126af3b3fca610139b2174e987cd32b8",
+    "Plugins/FlowForge/Binaries/Win64/UnrealEditor.modules": "46022ce9c3dc394337fb27627d732d9d231020b506992c5c107fbd3664f4ceb7",
+    "Plugins/UEFluid2DSample/Binaries/Win64/UnrealEditor-UEFluid2DSample.dll": "905d1cc2cc49b0e600885d6ad85bcb49ef58491b342bd64cb18dee005954d47a",
+    "Plugins/UEFluid2DSample/Binaries/Win64/UnrealEditor.modules": "f0ef04f172ee75990e07dbe3e6d496d5289eedf0ab6c11da0e8dd045fd12c26f"
+  },
+  "events": [
+    "FF_RIG lamps=6 lists=4 volume=3 policy=0 budget=2 gate=0 demo=0",
+    "FF_RUN_LENS frame=0 time=0.00000 take=28 lens=0",
+    "FLOW_START plugin=UEFluid2DSample ref=7da7ad0 mode=7 rate=60 warm=30 record=2 start=110 stride=98",
+    "FF_WAKE lattice=240x96x28 correction=1",
+    "FF_VIEW id=1 revision=3 rect=1280x720 grid=320x180 obstacles=14 quality=38 div=2",
+    "FF_RUN_LENS frame=195 time=3.25000 take=28 lens=23",
+    "FF_END steps=210 dropped_s=0.0000000 dropped_inputs=0 scale=2",
+    "FLOW_DONE success frames=239 images=2"
+  ],
+  "cases": [
+    {
+      "step": 110,
+      "Win64_D3D11": "a77861f5dcb16908f30a31aef2f889a45c475fb7f65bd565d42de0ddecddc84d",
+      "Win64_D3D12": {
+        "hash": "abbe8f5f1bed9b38e665bb14daec8a9ec9260cba0ddb7e133d75539fd0888fad",
+        "maxRGB": 56,
+        "meanAbsRGB": 0.048980034722222225,
+        "percentPixelsAbove12": 0.004665798611111111
+      },
+      "Editor_D3D11": {
+        "hash": "7545732d1864150bac6d9247cb02762b93631f631e3e33fea655062e1d173f5b",
+        "maxRGB": 162,
+        "meanAbsRGB": 0.008128616898148148,
+        "percentPixelsAbove12": 0.019422743055555556
+      }
+    },
+    {
+      "step": 208,
+      "Win64_D3D11": "b3938450c568965f3e2084b89a61e4310b37403f883296bf77239af351c900fe",
+      "Win64_D3D12": {
+        "hash": "6c262558a5c6d097a80de54622626982fbce244c19991ee66cd0e14f70fdaf3a",
+        "maxRGB": 49,
+        "meanAbsRGB": 0.15559136284722222,
+        "percentPixelsAbove12": 0.010199652777777778
+      },
+      "Editor_D3D11": {
+        "hash": "40de9aa98d8c9e3043cc5e38e05e80a76ea5762640eea5d843068a64bbca24fd",
+        "maxRGB": 103,
+        "meanAbsRGB": 0.0055381944444444445,
+        "percentPixelsAbove12": 0.011067708333333332
+      }
+    }
+  ]
+}

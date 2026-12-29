@@ -1,0 +1,22 @@
+{
+  "unchangedContentFiles": 69,
+  "sourceVs30": {
+    "Plugins/FlowForge/Shaders/Private/Optics.usf": "5e21ba3d95241538ae0543e178a0583ea8be943bf42a29eefaebe1717ab2ef30",
+    "Plugins/FlowForge/Shaders/Private/RunLight.ush": "e5bebdea326a6a850c4c8f2f9e5a598e5134df70d19deaf655933bbb32e88d5d",
+    "Plugins/FlowForge/Shaders/Private/Wake.usf": "acc0ad2d68a0a615c2b3106df18f0104c434c03adfe48017141f2c41c37dad60",
+    "Plugins/FlowForge/Source/FlowForge/Private/FlowForgeFields.cpp": "eeebe9077b380360c729341cce2b0559c4b96c6df1dbe8720292dfb0e2e118fb",
+    "Plugins/FlowForge/Source/FlowForge/Private/FlowForgeOptics.cpp": "754bc954ef1daf3db6afb31ce9f850f46e4c7a469deb5f35bc998309c317316b",
+    "Plugins/FlowForge/Source/FlowForge/Private/FlowForgeView.h": "1b655608dd0479112cafc8f28755e78e3f3ae830e2a5268dccf3a6ab82df74e7",
+    "Plugins/FlowForge/Source/FlowForge/Private/FlowLantern.cpp": "7299551e16dfed0e9f868f188f0088f0d6118557c922cf92d6745fa16552de78",
+    "Plugins/FlowForge/Source/FlowForge/Private/FlowLantern.h": "bb051b2d6df2d9d5bd4cddbdd9bd2b579b6c3f67cbad67d6a5c10bae6c91d7f3",
+    "Plugins/FlowForge/Source/FlowForge/Private/PortraitInternal.h": "2476cf7869908a762f04af7633257d88731b43880ee2f0df8be5f2cd51b68699",
+    "Plugins/FlowForge/Source/FlowForge/Private/PortraitRegistration.cpp": "356521f038461ef7072a355133b9624e565455c0e5ad5496a9eceabac8551b5f",
+    "Plugins/FlowForge/Source/FlowForge/Public/FlowForgeComponent.h": "600dea9c150571bdb0a990f9ab8b642786c6dd78c930c6abe46961fe8b0ffce4",
+    "Source/FlowForgeLab/FlowGallery.cpp": "e93178b6d45bf3585eb074b3b82048f453bd72f5dc910fae9f71bcb975dbb047",
+    "Source/FlowForgeLab/FlowHUD.cpp": "a6ec513f53790603ec9799928194a18a62119bfac7ccdab043d8ab4bd8d15ef2",
+    "Source/FlowForgeLab/FlowStage.h": "d00c878961267e53099fd0dac951f1247449c4788d63562ac04497bdee97c34a",
+    "Source/FlowForgeLab/GalleryLamps.cpp": "b2a6e392d771183d9ab77f47c99cf48f573c0bdf1aca0063fb5fcd45d8ceeab3",
+    "Source/FlowForgeLab/MistRun.cpp": "2c20ece9614890abe6218e92b55727aaab6e581c2da7b3122d986352de0dc228"
+  },
+  "editorTarget": "127a1181537fe6f2dbdefcb39b3c60be85ab4aa408ff4420ad4bae7ea7771efc"
+}

@@ -1,0 +1,377 @@
+{
+  "method": {
+    "Moving": {
+      "binary": "bbf38571dfa2ee72a3ea9b8b6c274c75948cfe81f8d089ed419c25a59449afbd",
+      "api": "D3D11",
+      "device": "Intel(R) UHD Graphics 770",
+      "shader": "SM5",
+      "lattice": "240x96x28",
+      "corrected": true,
+      "steps": 164,
+      "images": 4,
+      "arguments": [
+        "-windowed",
+        "-RenderOffscreen",
+        "-NoVSync",
+        "-ForceRes",
+        "-NoScreenMessages",
+        "-d3d11",
+        "-notraceserver",
+        "-NoSplash",
+        "-NoLoadingScreen",
+        "-unattended",
+        "-NoSound",
+        "-NoAnalytics",
+        "-NoHMD",
+        "-stdout",
+        "-FullStdOutLogOutput",
+        "-ResX=864",
+        "-ResY=486",
+        "-FlowMode=7",
+        "-ForgeAA=1",
+        "-ForgeTake=0",
+        "-ForgePath=3",
+        "-ForgeQuality=1",
+        "-FlowWarm=30",
+        "-DuetStart=1.15",
+        "-FlowStart=51",
+        "-FlowRate=60",
+        "-FlowClean",
+        "-FlowRecord=4",
+        "-FlowStride=37",
+        "-MistRun",
+        "-Night",
+        "-LampFog=3",
+        "-LampList=4",
+        "-ShadowPolicy=0",
+        "-LampAudit",
+        "-LampHide",
+        "-InkFreeze",
+        "-ForgeRecord"
+      ],
+      "zeroDensityInputs": 1968
+    },
+    "Locked": {
+      "binary": "bbf38571dfa2ee72a3ea9b8b6c274c75948cfe81f8d089ed419c25a59449afbd",
+      "api": "D3D11",
+      "device": "Intel(R) UHD Graphics 770",
+      "shader": "SM5",
+      "lattice": "240x96x28",
+      "corrected": true,
+      "steps": 164,
+      "images": 4,
+      "arguments": [
+        "-windowed",
+        "-RenderOffscreen",
+        "-NoVSync",
+        "-ForceRes",
+        "-NoScreenMessages",
+        "-d3d11",
+        "-notraceserver",
+        "-NoSplash",
+        "-NoLoadingScreen",
+        "-unattended",
+        "-NoSound",
+        "-NoAnalytics",
+        "-NoHMD",
+        "-stdout",
+        "-FullStdOutLogOutput",
+        "-ResX=864",
+        "-ResY=486",
+        "-FlowMode=7",
+        "-ForgeAA=1",
+        "-ForgeTake=0",
+        "-ForgePath=3",
+        "-ForgeQuality=1",
+        "-FlowWarm=30",
+        "-DuetStart=1.15",
+        "-FlowStart=51",
+        "-FlowRate=60",
+        "-FlowClean",
+        "-FlowRecord=4",
+        "-FlowStride=37",
+        "-MistRun",
+        "-Night",
+        "-LampFog=3",
+        "-LampList=4",
+        "-ShadowPolicy=0",
+        "-LampAudit",
+        "-LampHide",
+        "-InkFreeze",
+        "-ForgeRecord",
+        "-LampFixed"
+      ],
+      "zeroDensityInputs": 1968
+    },
+    "Open": {
+      "binary": "bbf38571dfa2ee72a3ea9b8b6c274c75948cfe81f8d089ed419c25a59449afbd",
+      "api": "D3D11",
+      "device": "Intel(R) UHD Graphics 770",
+      "shader": "SM5",
+      "lattice": "240x96x28",
+      "corrected": true,
+      "steps": 164,
+      "images": 4,
+      "arguments": [
+        "-windowed",
+        "-RenderOffscreen",
+        "-NoVSync",
+        "-ForceRes",
+        "-NoScreenMessages",
+        "-d3d11",
+        "-notraceserver",
+        "-NoSplash",
+        "-NoLoadingScreen",
+        "-unattended",
+        "-NoSound",
+        "-NoAnalytics",
+        "-NoHMD",
+        "-stdout",
+        "-FullStdOutLogOutput",
+        "-ResX=864",
+        "-ResY=486",
+        "-FlowMode=7",
+        "-ForgeAA=1",
+        "-ForgeTake=0",
+        "-ForgePath=3",
+        "-ForgeQuality=1",
+        "-FlowWarm=30",
+        "-DuetStart=1.15",
+        "-FlowStart=51",
+        "-FlowRate=60",
+        "-FlowClean",
+        "-FlowRecord=4",
+        "-FlowStride=37",
+        "-MistRun",
+        "-Night",
+        "-LampFog=3",
+        "-LampList=4",
+        "-ShadowPolicy=0",
+        "-LampAudit",
+        "-LampHide",
+        "-InkFreeze",
+        "-ForgeRecord",
+        "-LampNoShadow"
+      ],
+      "zeroDensityInputs": 1968
+    },
+    "Still": {
+      "binary": "bbf38571dfa2ee72a3ea9b8b6c274c75948cfe81f8d089ed419c25a59449afbd",
+      "api": "D3D11",
+      "device": "Intel(R) UHD Graphics 770",
+      "shader": "SM5",
+      "lattice": "240x96x28",
+      "corrected": true,
+      "steps": 164,
+      "images": 4,
+      "arguments": [
+        "-windowed",
+        "-RenderOffscreen",
+        "-NoVSync",
+        "-ForceRes",
+        "-NoScreenMessages",
+        "-d3d11",
+        "-notraceserver",
+        "-NoSplash",
+        "-NoLoadingScreen",
+        "-unattended",
+        "-NoSound",
+        "-NoAnalytics",
+        "-NoHMD",
+        "-stdout",
+        "-FullStdOutLogOutput",
+        "-ResX=864",
+        "-ResY=486",
+        "-FlowMode=7",
+        "-ForgeAA=1",
+        "-ForgeTake=0",
+        "-ForgePath=3",
+        "-ForgeQuality=1",
+        "-FlowWarm=30",
+        "-DuetStart=1.15",
+        "-FlowStart=51",
+        "-FlowRate=60",
+        "-FlowClean",
+        "-FlowRecord=4",
+        "-FlowStride=37",
+        "-MistRun",
+        "-Night",
+        "-LampFog=3",
+        "-LampList=4",
+        "-ShadowPolicy=0",
+        "-LampAudit",
+        "-LampHide",
+        "-InkFreeze",
+        "-ForgeRecord",
+        "-NoWake"
+      ],
+      "zeroDensityInputs": 1968
+    }
+  },
+  "frames": [
+    {
+      "Locked": {
+        "air": {
+          "mean": 0.013414286077022552,
+          "peak": 0.8154296875,
+          "changed": 100288
+        },
+        "opaque": {
+          "mean": 0.0040760338306427,
+          "peak": 1.591796875,
+          "changed": 163803
+        },
+        "transmittance": 0.00048828125
+      },
+      "Open": {
+        "air": {
+          "mean": 0.0009896638803184032,
+          "peak": 0.032958984375,
+          "changed": 51824
+        },
+        "opaque": {
+          "mean": 0.0039046790916472673,
+          "peak": 1.8134765625,
+          "changed": 72490
+        },
+        "transmittance": 0.0
+      },
+      "Still": {
+        "air": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "opaque": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "transmittance": 0.0
+      }
+    },
+    {
+      "Locked": {
+        "air": {
+          "mean": 0.01730426587164402,
+          "peak": 0.571533203125,
+          "changed": 103139
+        },
+        "opaque": {
+          "mean": 0.005363447591662407,
+          "peak": 1.904296875,
+          "changed": 177354
+        },
+        "transmittance": 0.00048828125
+      },
+      "Open": {
+        "air": {
+          "mean": 0.0011320782359689474,
+          "peak": 0.0546875,
+          "changed": 51387
+        },
+        "opaque": {
+          "mean": 0.0045059435069561005,
+          "peak": 2.1474609375,
+          "changed": 70784
+        },
+        "transmittance": 0.0
+      },
+      "Still": {
+        "air": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "opaque": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "transmittance": 0.0
+      }
+    },
+    {
+      "Locked": {
+        "air": {
+          "mean": 0.020077615976333618,
+          "peak": 0.4287109375,
+          "changed": 104381
+        },
+        "opaque": {
+          "mean": 0.00616202037781477,
+          "peak": 2.09765625,
+          "changed": 192385
+        },
+        "transmittance": 0.00048828125
+      },
+      "Open": {
+        "air": {
+          "mean": 0.0015622933860868216,
+          "peak": 0.091796875,
+          "changed": 52763
+        },
+        "opaque": {
+          "mean": 0.005011678673326969,
+          "peak": 2.298828125,
+          "changed": 70310
+        },
+        "transmittance": 0.0
+      },
+      "Still": {
+        "air": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "opaque": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "transmittance": 0.0
+      }
+    },
+    {
+      "Locked": {
+        "air": {
+          "mean": 0.021672211587429047,
+          "peak": 0.4794921875,
+          "changed": 104526
+        },
+        "opaque": {
+          "mean": 0.006484451703727245,
+          "peak": 2.109375,
+          "changed": 200602
+        },
+        "transmittance": 0.00048828125
+      },
+      "Open": {
+        "air": {
+          "mean": 0.002404099330306053,
+          "peak": 0.096435546875,
+          "changed": 56049
+        },
+        "opaque": {
+          "mean": 0.005664376076310873,
+          "peak": 2.2734375,
+          "changed": 73312
+        },
+        "transmittance": 0.0
+      },
+      "Still": {
+        "air": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "opaque": {
+          "mean": 0.0,
+          "peak": 0.0,
+          "changed": 0
+        },
+        "transmittance": 0.0
+      }
+    }
+  ]
+}

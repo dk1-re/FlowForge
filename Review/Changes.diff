@@ -1,0 +1,1481 @@
+--- a/Plugins/FlowForge/Shaders/Private/Optics.usf
++++ b/Plugins/FlowForge/Shaders/Private/Optics.usf
+@@ -2,7 +2,7 @@
+ // RGB is unexposed in-scattering, alpha transmittance. Exposure is applied once in MergePS.
+ #include "/Engine/Public/Platform.ush"
+ #include "/Engine/Private/Common.ush"
+-#if FLOW_LIGHT == 1 || (FLOW_LIGHT >= 4 && FLOW_LIGHT <= 8)
++#if FLOW_LIGHT == 1 || (FLOW_LIGHT >= 4 && FLOW_LIGHT <= 8) || FLOW_LIGHT == 10
+ #include "/Engine/Private/BlueNoise.ush"
+ #endif
+ 
+@@ -177,7 +177,9 @@
+ }
+ #endif
+ 
+-#if FLOW_LIGHT == 9
++#if FLOW_LIGHT == 10
++#include "/Plugin/FlowForge/Private/RunLight.ush"
++#elif FLOW_LIGHT == 9
+ RWTexture2D<float> BlockOutput;
+ groupshared uint Hit;
+ [numthreads(8,8,1)]
+--- /dev/null
++++ b/Plugins/FlowForge/Shaders/Private/RunLight.ush
+@@ -0,0 +1,211 @@
++// A single integration through both media. Use the same scene depth, shadow
++// atlas, sun transmission and lamp lists as the rest of the gallery. Each
++// interval is composited once, even when the two tracers overlap.
++Texture3D<float4> WakeVolume;
++float3 WakeBounds;
++float4 WakeProfile; // emissive gain, extinction scale, breakup, shaft intensity
++float3 ColdWake;
++float3 WarmWake;
++
++float4 CloudNoise(float3 pos,float clock)
++{
++    float2 q=(pos.xy+pos.z*float2(.44,-.32)-clock*float2(9.,5.))*.00176;
++    return WispTile.SampleLevel(NoiseWrap,q,0);
++}
++
++// A broken low bank keeps the 1.6 height profile and the projected fluid's
++// negative-density footprints. The thin suspended layer is for shaft scatter.
++float2 AmbientBank(float3 pos,float h,float4 n,float clock)
++{
++    float upper=1.-smoothstep(.81,1.,h);
++    float g=lerp(n.x,n.y,saturate(h*2.16))+.21*(n.z-.5);
++    float suspension=(.03+.054*smoothstep(.25,.67,g))*upper;
++    float2 bank=float2(suspension,0.);
++    [branch] if(h<.49)
++    {
++        // Short, horizontally elongated folds cross the older projected bank.
++        // The second slice has a different orientation and drifts more slowly.
++        float2 v=float2(.72*pos.x+.41*pos.y+.66*pos.z,.28*pos.x-.38*pos.y+1.76*pos.z);
++        float4 m=WispTile.SampleLevel(NoiseWrap,v*.00394+.082*(n.zw-.5)-clock*float2(.043,.012),0);
++        float layer=g+.5*(m.y-.5)+.18*(m.z-.5);
++        float shaped=smoothstep(.274,.697,layer);
++        float top=.155+.182*shaped+.128*(n.w-.5)+.081*(m.x-.5);
++        float fill=1.-smoothstep(.46*top,1.31*top,h);
++        float fold=1.-smoothstep(.012,.164,abs(layer-.472+.34*(m.w-.5)));
++        float mid=1.-smoothstep(.3,.49,h);
++        bank.y=Flags.z*mid*(.75*fold+.51*shaped)*smoothstep(.015,.105,h);
++        float cloud=(.064+shaped*2.26+1.28*fold)*fill*mid;
++        float low=lerp(1.-smoothstep(.114,.35,h),cloud,Flags.z);
++        bank.x+=1.57*Profile(h)*low;
++    }
++    return bank;
++}
++
++float4 PlumeSample(float3 pos,float4 n,float clock)
++{
++    if(any(abs(pos.xy)>WakeBounds.xy) || pos.z>=WakeBounds.z || WakeProfile.y<=0.) return 0.;
++    // The envelope, hue and heat come from advection. Distort the coordinates
++    // with oblique slices through the periodic tile before carving ridges.
++    // World anchoring avoids screen-space noise sliding through a moving shot.
++    float2 q=float2(pos.x-.79*pos.z,pos.y+.78*pos.z);
++    float4 f=WispTile.SampleLevel(NoiseWrap,q*.00392+float2(-.044,.085)*clock+.088*(n.zw-.5),0);
++    float3 warp=(n.zwx-.5)*float3(36.,29.,27.)+(f.ywx-.5)*float3(19.,24.,18.);
++    float3 w=pos+warp*WakeProfile.z;
++    float3 at=float3(.5+.5*w.xy/WakeBounds.xy,w.z/WakeBounds.z);
++    float4 cell=WakeVolume.SampleLevel(LinearClamp,at,0);
++    [branch] if(cell.x+cell.y>.0009 && WakeProfile.z>.0001)
++    {
++        float2 yz=float2(w.y+.42*w.x,w.z-.27*w.x);
++        float4 g=WispTile.SampleLevel(NoiseWrap,yz*.00587+.064*(f.zw-.5)+float2(-.044,-.18)*clock,0);
++        float curl=(f.x-.48)+.31*(f.w-.5)+.48*(g.x-.5)+.21*(g.y-.5);
++        float fold=1.-smoothstep(.021,.147,abs(curl));
++        float sheet=smoothstep(-.045,.12,curl);
++        float gain=(.026+.54*sheet+2.32*fold)*(.28+1.16*smoothstep(.225,.754,g.z));
++        float border=(.047+.11*(1.-fold))*(1.-sheet);
++        float amount=cell.x+cell.y;
++        float coverage=smoothstep(.008,.174,amount-border);
++        float mask=lerp(1.,gain*(.15+.85*coverage),min(1.,WakeProfile.z));
++        cell.xyw*=mask;
++        cell.w*=.58+.69*fold;
++    }
++    return cell;
++}
++
++float3 DyeLight(float4 tracer,float3 illum)
++{
++    float amount=max(.0001,tracer.x+tracer.y);
++    float heat=saturate(tracer.w/amount);
++    float hot=saturate(heat*.68+.32*smoothstep(.18,2.64,amount));
++    // Bright filaments cool to cobalt and raspberry as the footprints age.
++    float3 cool=lerp(ColdWake*float3(.85,.28,.83),ColdWake,hot);
++    float3 warm=lerp(WarmWake*float3(.82,.09,.58)+float3(0.,.003,.24),WarmWake,hot);
++    float crest=heat*heat*smoothstep(.92,3.62,amount);
++    cool+=float3(.112,1.17,.26)*crest;
++    warm+=float3(.43,.674,.051)*crest;
++    float3 dye=(tracer.x*cool+tracer.y*warm)/amount;
++    float3 lit=illum/(1.+.24*illum);
++    float excitation=WakeProfile.x*(.82+.54*hot+.18*saturate(tracer.z*.017));
++    if(MistDebug==4 || MistDebug==5) excitation=0.;
++    return dye*(excitation+.21*lit)+.034*lit;
++}
++
++[numthreads(8,8,1)]
++void OpticsCS(uint3 id:SV_DispatchThreadID)
++{
++    int2 p=int2(id.xy)+JobStart;
++    if(any(p>=JobEnd)) return;
++    int2 screen=min(int2((p+.5)*ViewSize/LowSize),ViewSize-1);
++    float3 ray;
++    float d=DepthRay(screen,ray);
++    float2 bounds=Slab(ray,d);
++    float len=bounds.y-bounds.x;
++    if(len<=.001 || any(screen<CropStart) || any(screen>=CropEnd))
++    {
++        OutLight[p]=float4(0.,0.,0.,1.);
++        OutData[p]=float4(d,0.,0.,0.);
++        return;
++    }
++
++#if FLOW_BEAMS>=2
++    uint candidates=MistMask;
++#if FLOW_BEAMS==3
++    int2 cellLamp=int2(uint2(screen)/uint(MistGrid.x));
++    candidates=MistTiles[cellLamp.y*MistGrid.y+cellLamp.x].x>>16;
++#endif
++#endif
++    float j=.5;
++    if(Temporal.w>.5 && BlueNoise.Dimensions.x>1)
++        j=lerp(.5,BlueNoiseScalar(p,FrameIndex),.27);
++
++    // A common sequence of distances on adjacent rays. Do not stretch the
++    // sampling grid with the depth of each point on the floor. Only the final
++    // interval is shortened at a foreground surface. Grow intervals smoothly
++    // beyond the principal action, keeping their true lengths in transmittance.
++    // Above the live presets the reference path oversamples the narrow
++    // folds. The angular noise and the tracer velocities stay identical.
++    float budget=max(2.,float(MarchCount));
++    float stride=550./(budget+max(0.,budget-68.)*2.34);
++    float edge=0.;
++    float3 sum=0.;
++    float tr=1.,moment=0.;
++    float2 advect=0.;
++    float phase=Phase(dot(ray,ToSun.xyz));
++    float clock=Flags.w*Flags.y;
++    float2 rim=max(float2(1.,1.),.085*Domain.xy);
++    [loop] for(int i=0;i<5*MarchCount+6 && edge<len;++i)
++    {
++        float ds=min(len-edge,stride*(1.+max(0.,edge-645.)*.00394));
++        float t=bounds.x+edge+ds*j;
++        edge+=ds;
++        float3 pos=Eye.xyz+ray*t;
++        float2 uv=FieldUV(pos.xy);
++        float h=saturate(pos.z/Domain.z);
++        float4 carrier=Mist.SampleLevel(LinearClamp,uv,0);
++        float2 border=saturate((Domain.xy-abs(pos.xy))/rim);
++        float4 n=CloudNoise(pos,clock);
++        float2 skyFold=AmbientBank(pos,h,n,clock);
++        float bank=skyFold.x*min(border.x,border.y);
++        float4 plume=PlumeSample(pos,n,clock);
++        // The eye can dip into the bank at lower dolly angles. Fade just
++        // the near air without thinning the plumes or distant pools.
++        bank*=smoothstep(49.,286.,t);
++        float air=Domain.w*carrier.a*bank;
++        float dye=.0156*WakeProfile.y*(plume.x+plume.y);
++        float sigma=air+dye;
++        if(sigma<.00000025) continue;
++        float sun=EvaluateSun(pos,uv)*MistKey(pos);
++#if FLOW_BEAMS==5
++        sun*=MistIrradiance.SampleLevel(LinearClamp,float3(uv,sqrt(h)),0).a;
++#endif
++        float3 light=Options.x>.5?SkyEnergy.rgb+SunEnergy.rgb*(sun*phase):float3(.65,.72,.80);
++#if FLOW_BEAMS>=2
++        float3 lamp=FFVolumeLight(pos,ray,candidates);
++        // The lens may pass just below a pendant. Suppress the hot
++        // near cone while retaining the shaft in the background.
++        float farCone=smoothstep(178.,499.,t);
++        lamp*=WakeProfile.w*lerp(.87,3.35,smoothstep(.12,.71,h))*(.42+.58*farCone);
++        lamp/=1.+.027*max(lamp.r,max(lamp.g,lamp.b));
++        light=(MistDebug==4 || MistDebug==5)?lamp:light+lamp;
++#endif
++        float3 airLight=light;
++        if(Options.x>.5 && MistDebug!=4 && MistDebug!=5)
++        {
++            // Cool sky bounce increases at the broken upper edge of a bank.
++            airLight+=SkyEnergy.rgb*float3(2.86,1.94,1.02)*skyFold.y;
++        }
++        float3 source=carrier.rgb*(Domain.w*bank)*airLight;
++        [branch] if(dye>.0000001) source+=dye*DyeLight(plume,light);
++        float trans=exp2(-1.442695*sigma*ds);
++        float w=tr*(1.-trans);
++        sum+=source*(w/sigma);
++        if(Temporal.x>.5)
++        {
++            moment+=t*w;
++            advect+=w*Motion.SampleLevel(LinearClamp,uv,0);
++        }
++        tr*=trans;
++        if(tr<.003) break;
++    }
++    // A broad, low-intensity footprint of the *same* advected pigment
++    // on the gallery floor. It is attenuated by the whole camera ray.
++    float3 surface=Eye.xyz+ray*d;
++    [branch] if(abs(surface.z)<.32 && all(abs(surface.xy)<WakeBounds.xy)
++        && WakeProfile.y>0. && WakeProfile.x>0. && MistDebug!=4 && MistDebug!=5)
++    {
++        float2 floorUV=.5+.5*surface.xy/WakeBounds.xy;
++        float2 spread=float2(17.,13.)/WakeBounds.xy*.5;
++        float mid=24./WakeBounds.z;
++        float2 pool=WakeVolume.SampleLevel(LinearClamp,float3(floorUV,11./WakeBounds.z),0).xy;
++        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV+spread,mid),0).xy;
++        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV-spread,mid),0).xy;
++        spread.x=-spread.x;
++        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV+spread,mid),0).xy;
++        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV-spread,mid),0).xy;
++        pool=1.-exp2(-.24*WakeProfile.y*pool);
++        sum+=tr*.19*WakeProfile.x*(pool.x*ColdWake+pool.y*WarmWake);
++    }
++    float mass=max(.00001,1.-tr);
++    if(DebugView==6) { sum=tr.xxx; tr=.025; }
++    OutLight[p]=float4(max(0.,sum),tr);
++    OutData[p]=float4(d,moment/mass,advect/mass);
++}
+--- /dev/null
++++ b/Plugins/FlowForge/Shaders/Private/Wake.usf
+@@ -0,0 +1,162 @@
++// FlowForge | Two 3D footprint tracers over the projected gallery flow.
++// XY = cold/warm concentrations, Z = rising speed (cm/s), W = short-lived heat.
++// Pass 0 is a single semi-Lagrangian update. Passes 1 and 2 use the same
++// characteristic for a predictor and a neighbourhood-limited reverse correction.
++#include "/Engine/Public/Platform.ush"
++#include "/Engine/Private/Common.ush"
++
++int3 WakeSize;
++float3 WakeBounds;
++float4 Plane;        // inverse slab size, half-texel MAC offsets
++float4 Drift;        // fixed dt, loss/s, buoyancy multiplier, curl multiplier
++float Seconds;
++int SourceCount;
++float4 Plume[16];    // local centre and radius
++float4 Flux[16];     // integrated mass A/B, spin energy, seed
++Texture2D<float2> Flow;
++Texture2D<float> Blockers;
++Texture3D<float4> Prior;
++Texture3D<float4> Estimate;
++Texture3D<uint> Bricks;
++SamplerState TrilinearClamp;
++RWTexture3D<float4> NextWake;
++RWTexture3D<uint> NextBricks;
++
++groupshared uint Occupied;
++groupshared uint Written;
++
++float3 BrickSpan() { return float3(2.*WakeBounds.xy,WakeBounds.z)/float3(WakeSize); }
++float2 PlaneUV(float3 p) { return p.xy*Plane.xy+.5; }
++
++float3 Velocity(float3 p,float rise)
++{
++    float2 uv=PlaneUV(p);
++    float2 wind=float2(Flow.SampleLevel(TrilinearClamp,uv-float2(Plane.z,0.),0).x,
++                       Flow.SampleLevel(TrilinearClamp,uv-float2(0.,Plane.w),0).y);
++    // The projected gust drives the base. Perpendicular waves at different
++    // scales roll up the lifted sheet without adding planar divergence.
++    float3 q=p*float3(.042,.051,.058);
++    float t=Seconds;
++    float3 a=sin(q.yzx+float3(.84,-1.41,.53)*t);
++    float3 b=cos(q.zxy*1.79+float3(.94,-.67,-.81)*t);
++    float3 curl=a+float3(.69,-.64,.77)*b;
++    float twist=sin(.49*(q.x+q.y)-t*.86);
++    curl.xy+=float2(.68,-.68)*twist;
++    float lift=smoothstep(0.,17.,p.z);
++    float3 v=float3(wind*(.82-.38*smoothstep(18.,126.,p.z)),rise);
++    v+=curl*float3(31.,34.,28.)*Drift.w;
++    v.z*=lift;
++    // A characteristic never crosses a complete brick. This is also the
++    // reason the one-brick dilation in the activity test is conservative.
++    float3 cap=BrickSpan()*2.45/max(.001,Drift.x);
++    return clamp(v,-cap,cap);
++}
++
++float4 Limit(float3 uv,float4 corrected)
++{
++    int3 base=int3(floor(uv*float3(WakeSize)-.5));
++    float4 lo=65504.,hi=-65504.;
++    [unroll] for(int i=0;i<8;i++)
++    {
++        int3 n=int3(i&1,(i>>1)&1,i>>2);
++        float4 x=Prior.Load(int4(clamp(base+n,0,WakeSize-1),0));
++        lo=min(lo,x);
++        hi=max(hi,x);
++    }
++    return clamp(corrected,lo,hi);
++}
++
++float4 TraceVolume(int3 cell,float3 p,float3 uv)
++{
++    float2 inPlane=PlaneUV(p);
++    if(Blockers.SampleLevel(TrilinearClamp,inPlane,0)>p.z) return 0.;
++    float4 original=Prior.Load(int4(cell,0));
++    float3 v=Velocity(p,original.z);
++    float3 back=p-Drift.x*v;
++    float3 delta=(v*Drift.x)/float3(2.*WakeBounds.xy,WakeBounds.z);
++    float4 m;
++#if WAKE_PASS==2
++    float4 predicted=Estimate.Load(int4(cell,0));
++    float4 rev=Estimate.SampleLevel(TrilinearClamp,uv+delta,0);
++    m=Limit(uv-delta,predicted+.5*(original-rev));
++#else
++    m=Prior.SampleLevel(TrilinearClamp,uv-delta,0);
++#endif
++    if(any(abs(back.xy)>WakeBounds.xy) || back.z<0. || back.z>WakeBounds.z ||
++        Blockers.SampleLevel(TrilinearClamp,PlaneUV(back),0)>back.z ||
++        Blockers.SampleLevel(TrilinearClamp,PlaneUV((p+back)*.5),0)>(p.z+back.z)*.5)
++        m=0.;
++#if WAKE_PASS==1
++    return m;
++#else
++    float dt=Drift.x;
++    // Cool a little faster than the pigment. A hot footfall climbs, opens
++    // into a cooler curl and thins out well before the next lap arrives.
++    m.xy*=exp2(-1.442695*dt*Drift.y);
++    m.w*=exp2(-1.442695*dt*(Drift.y+2.05));
++    float lifted=Drift.z*(12.+58.*saturate(m.w));
++    m.z=lerp(lifted,m.z,exp(-1.7*dt));
++    float2 added=0.;
++    float spin=0.;
++    [loop] for(int i=0;i<SourceCount;++i)
++    {
++        float3 r=(p-Plume[i].xyz)/Plume[i].w;
++        r.z*=1.23;
++        float sq=dot(r,r);
++        [branch] if(sq<2.25)
++        {
++            float pattern=1.+.165*sin(4.1*r.x-3.3*r.z+Flux[i].w+2.8*r.y);
++            float w=exp2(-2.53*sq)*smoothstep(0.,.76,2.25-sq)*pattern;
++            float2 dose=Flux[i].xy*w;
++            added+=dose;
++            spin+=(dose.x+dose.y)*Flux[i].z;
++        }
++    }
++    float fresh=added.x+added.y;
++    m.xy+=added;
++    m.w+=fresh+spin*.6;
++    m.z=lerp(m.z,(43.+52.*saturate(spin/max(fresh,.001)))*Drift.z,1.-exp(-1.37*fresh));
++    m.z=clamp(m.z,-95.,180.);
++    float2 edge=(WakeBounds.xy-abs(p.xy))/48.;
++    float fade=smoothstep(0.,1.,min(min(edge.x,edge.y),(WakeBounds.z-p.z)/28.));
++    m.xyw=clamp(m.xyw*fade,0.,6.);
++    return m.x+m.y>.00066?m:0.;
++#endif
++}
++
++[numthreads(8,4,4)]
++void WakeCS(uint3 id:SV_DispatchThreadID,uint3 brick:SV_GroupID,uint lane:SV_GroupIndex)
++{
++    if(lane==0) { Occupied=0u; Written=0u; }
++    GroupMemoryBarrierWithGroupSync();
++    const int3 width=int3(8,4,4);
++    float3 spacing=BrickSpan();
++    float3 origin=float3(-WakeBounds.xy,0.);
++    if(lane<27u)
++    {
++        int3 n=int3(lane%3u,(lane/3u)%3u,lane/9u)-1;
++        int3 at=clamp(int3(brick)+n,0,(WakeSize>>int3(3,2,2))-1);
++        if(Bricks.Load(int4(at,0))!=0u) InterlockedOr(Occupied,1u);
++    }
++    if(lane>=32u && lane<32u+uint(SourceCount))
++    {
++        int i=int(lane)-32;
++        float3 lo=origin+float3(brick)*float3(width)*spacing;
++        float3 hi=lo+float3(width)*spacing;
++        float3 d=Plume[i].xyz-clamp(Plume[i].xyz,lo,hi);
++        if(dot(d,d)<=2.25*Plume[i].w*Plume[i].w) InterlockedOr(Occupied,1u);
++    }
++    GroupMemoryBarrierWithGroupSync();
++    float4 result=0.;
++    [branch] if(Occupied!=0u)
++    {
++        float3 p=origin+(float3(id)+.5)*spacing;
++        result=TraceVolume(int3(id),p,(float3(id)+.5)/float3(WakeSize));
++    }
++    NextWake[id]=result;
++#if WAKE_PASS!=1
++    if(result.x+result.y>0.) InterlockedOr(Written,1u);
++    GroupMemoryBarrierWithGroupSync();
++    if(lane==0) NextBricks[brick]=Written;
++#endif
++}
+--- a/Plugins/FlowForge/Source/FlowForge/Private/FlowForgeFields.cpp
++++ b/Plugins/FlowForge/Source/FlowForge/Private/FlowForgeFields.cpp
+@@ -50,6 +50,41 @@
+ };
+ IMPLEMENT_GLOBAL_SHADER(FFlowFieldCS,"/Plugin/FlowForge/Private/Fields.usf","FieldCS",SF_Compute);
+ 
++// Local 3D tracers hitch a ride on the projected horizontal velocity. The
++// wake keeps its own vertical state and energy; the slab never changes colour
++// just because the view of a lamp and a shoe happen to overlap.
++class FFlowWakeCS final : public FGlobalShader
++{
++    DECLARE_GLOBAL_SHADER(FFlowWakeCS);
++    SHADER_USE_PARAMETER_STRUCT(FFlowWakeCS,FGlobalShader);
++    class FPass : SHADER_PERMUTATION_INT("WAKE_PASS",3);
++    using FPermutationDomain=TShaderPermutationDomain<FPass>;
++
++    BEGIN_SHADER_PARAMETER_STRUCT(FParameters,)
++        SHADER_PARAMETER(FIntVector,WakeSize)
++        SHADER_PARAMETER(FVector3f,WakeBounds)
++        SHADER_PARAMETER(FVector4f,Plane)
++        SHADER_PARAMETER(FVector4f,Drift)
++        SHADER_PARAMETER(float,Seconds)
++        SHADER_PARAMETER(int32,SourceCount)
++        SHADER_PARAMETER_ARRAY(FVector4f,Plume,[16])
++        SHADER_PARAMETER_ARRAY(FVector4f,Flux,[16])
++        SHADER_PARAMETER_RDG_TEXTURE(Texture2D,Flow)
++        SHADER_PARAMETER_RDG_TEXTURE(Texture2D,Blockers)
++        SHADER_PARAMETER_RDG_TEXTURE(Texture3D,Prior)
++        SHADER_PARAMETER_RDG_TEXTURE(Texture3D,Estimate)
++        SHADER_PARAMETER_RDG_TEXTURE(Texture3D,Bricks)
++        SHADER_PARAMETER_SAMPLER(SamplerState,TrilinearClamp)
++        SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float4>,NextWake)
++        SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<uint>,NextBricks)
++    END_SHADER_PARAMETER_STRUCT()
++    static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P)
++    {
++        return IsFeatureLevelSupported(P.Platform,ERHIFeatureLevel::SM5) && !IsMobilePlatform(P.Platform);
++    }
++};
++IMPLEMENT_GLOBAL_SHADER(FFlowWakeCS,"/Plugin/FlowForge/Private/Wake.usf","WakeCS",SF_Compute);
++
+ namespace FlowForge
+ {
+     enum class EField : int32
+@@ -157,6 +192,43 @@
+             Fields.Wisps=Graph.ConvertToExternalTexture(Atlas);
+         }
+         FRDGTextureRef Wisps=Graph.RegisterExternalTexture(Fields.Wisps);
++
++        // A compact local lattice covers the aisle, not the entire distant set.
++        // An occupancy bit per 8x4x4 brick bounds the expensive trace/limiter work.
++        const FVector3f WakeBounds=FVector3f(L.WakeBounds).ComponentMax(FVector3f(1.f))
++            .ComponentMin(FVector3f(E.X,E.Y,2*E.Z));
++        const FIntVector WakeSize=Width<280?FIntVector(160,64,20):
++            Width<400?FIntVector(240,96,28):Width<560?FIntVector(336,136,40):FIntVector(448,176,52);
++        const FIntVector Groups(WakeSize.X/8,WakeSize.Y/4,WakeSize.Z/4);
++        const auto WakeTexture=[&](bool bMask)
++        {
++            return Graph.CreateTexture(FRDGTextureDesc::Create3D(bMask?Groups:WakeSize,
++                bMask?PF_R32_UINT:PF_FloatRGBA,FClearValueBinding::None,
++                TexCreate_ShaderResource | TexCreate_UAV),bMask?TEXT("FlowForge.OccupiedBricks"):TEXT("FlowForge.Wake"));
++        };
++        FRDGTextureRef Wake=nullptr,Bricks=nullptr;
++        if(L.bVolumeWake)
++        {
++            if(Reset || !Fields.Wake || !Fields.Bricks || Fields.WakeBounds!=WakeBounds)
++            {
++                Wake=WakeTexture(false);
++                Bricks=WakeTexture(true);
++                AddClearUAVPass(Graph,Graph.CreateUAV(Wake),FVector4f(0,0,0,0));
++                AddClearUAVPass(Graph,Graph.CreateUAV(Bricks),0u);
++                UE_LOG(LogTemp,Display,TEXT("FF_WAKE lattice=%dx%dx%d correction=%d"),
++                    WakeSize.X,WakeSize.Y,WakeSize.Z,int32(Q.bMacCormack));
++            }
++            else
++            {
++                Wake=Graph.RegisterExternalTexture(Fields.Wake);
++                Bricks=Graph.RegisterExternalTexture(Fields.Bricks);
++            }
++        }
++        else
++        {
++            Fields.Wake.SafeRelease();
++            Fields.Bricks.SafeRelease();
++        }
+         const int32 Steps=Packet.Changes.Num();
+         if (!Steps)
+         {
+@@ -187,7 +259,7 @@
+                     Inject->Brush[I]=FVector4f(float(Pos.X),float(Pos.Y),R,float(Source.Seed%8192));
+                     Inject->Kick[I]=FVector4f(float(V.X),float(V.Y),Source.Spin,Source.Expansion);
+                     const FLinearColor Tint=Source.Color.GetClamped(0.f,2.f);
+-                    Inject->Pigment[I]=FVector4f(Tint.R,Tint.G,Tint.B,FMath::Clamp(Source.Density,-1.f,6.f));
++                    Inject->Pigment[I]=FVector4f(Tint.R,Tint.G,Tint.B,FMath::Clamp(Source.Density,-1.f,L.bVolumeWake?0.f:6.f));
+                     if (Inject->Count==MaxSources) break;
+                 }
+                 if (Inject->Count)
+@@ -246,6 +318,59 @@
+                     Dispatch(EField::Correct,Correction,TEXT("LimitMacCormackCS"));
+                 }
+                 Dye=Next;
++            }
++
++            if(Wake)
++            {
++                FFlowWakeCS::FParameters Inputs{};
++                Inputs.WakeSize=WakeSize;
++                Inputs.WakeBounds=WakeBounds;
++                Inputs.Plane=FVector4f(.5f/E.X,.5f/E.Y,.5f/Size.X,.5f/Size.Y);
++                Inputs.Drift=FVector4f(float(TickSeconds),FMath::Clamp(L.WakeDecay,.1f,6.f),
++                    FMath::Clamp(L.WakeLift,0.f,3.f),FMath::Clamp(L.WakeCurl,0.f,3.f));
++                Inputs.Seconds=Time;
++                Inputs.Flow=Velocity;
++                Inputs.Blockers=Solid;
++                Inputs.Prior=Wake;
++                Inputs.Bricks=Bricks;
++                Inputs.TrilinearClamp=TStaticSamplerState<SF_Trilinear,AM_Clamp,AM_Clamp,AM_Clamp>::GetRHI();
++                Inputs.SourceCount=0;
++                for(const auto& Source:Step.Inputs)
++                {
++                    if(Source.Density<=0) continue;
++                    const FVector Pos=Orient.UnrotateVector(Source.Position-Packet.Floor);
++                    const float Radius=FMath::Clamp(Source.Radius,2.f,160.f);
++                    const int32 I=Inputs.SourceCount++;
++                    Inputs.Plume[I]=FVector4f(float(Pos.X),float(Pos.Y),float(Pos.Z),Radius);
++                    const float Red=FMath::Max(0.f,Source.Color.R);
++                    const float Blue=FMath::Max(0.f,Source.Color.B);
++                    const float Cold=Blue/FMath::Max(.001f,Red+Blue);
++                    const float Mass=FMath::Min(Source.Density,6.f);
++                    Inputs.Flux[I]=FVector4f(Mass*Cold,Mass*(1.f-Cold),FMath::Min(1.f,FMath::Abs(Source.Spin)*.025f),
++                        float(Source.Seed%8192));
++                    if(Inputs.SourceCount>=MaxSources) break;
++                }
++                auto Transport=[&](int32 Pass,FRDGTextureRef Estimate)
++                {
++                    FFlowWakeCS::FPermutationDomain Perm;
++                    Perm.Set<FFlowWakeCS::FPass>(Pass);
++                    TShaderMapRef<FFlowWakeCS> CS(Map,Perm);
++                    auto* P=Graph.AllocParameters<FFlowWakeCS::FParameters>();
++                    *P=Inputs;
++                    P->Estimate=Estimate;
++                    FRDGTextureRef Result=WakeTexture(false);
++                    P->NextWake=Graph.CreateUAV(Result);
++                    if(Pass!=1)
++                    {
++                        Bricks=WakeTexture(true);
++                        P->NextBricks=Graph.CreateUAV(Bricks);
++                    }
++                    FComputeShaderUtils::AddPass(Graph,RDG_EVENT_NAME("FlowForge.Wake%s %dx%dx%d",
++                        Pass==0?TEXT("Transport"):Pass==1?TEXT("Predict"):TEXT("LimitAndEmit"),
++                        WakeSize.X,WakeSize.Y,WakeSize.Z),CS,P,Groups);
++                    return Result;
++                };
++                Wake=Q.bMacCormack ? Transport(2,Transport(1,nullptr)) : Transport(0,nullptr);
+             }
+         }
+         Packet.Changes.Reset();
+@@ -280,6 +405,12 @@
+                 DumpRGBA(Graph,Check,Packet.Readback+(K==EField::Diagnostics ? TEXT("-Faces.f16") : TEXT("-Solids.f16")));
+             }
+         }
+-        return {Velocity,Dye,Solid,Pressure,Divergence,Wisps,Size,Spacing,Steps};
++        if(Wake)
++        {
++            Fields.Wake=Graph.ConvertToExternalTexture(Wake);
++            Fields.Bricks=Graph.ConvertToExternalTexture(Bricks);
++            Fields.WakeBounds=WakeBounds;
++        }
++        return {Velocity,Dye,Solid,Pressure,Divergence,Wisps,Size,Spacing,Steps,Wake,WakeBounds};
+     }
+ }
+--- a/Plugins/FlowForge/Source/FlowForge/Private/FlowForgeOptics.cpp
++++ b/Plugins/FlowForge/Source/FlowForge/Private/FlowForgeOptics.cpp
+@@ -70,12 +70,17 @@
+ {
+     DECLARE_GLOBAL_SHADER(FFlowShadeCS);
+     SHADER_USE_PARAMETER_STRUCT(FFlowShadeCS,FGlobalShader);
+-    class FKernel : SHADER_PERMUTATION_INT("FLOW_LIGHT",9);
++    class FKernel : SHADER_PERMUTATION_INT("FLOW_LIGHT",11);
+     class FBeams : SHADER_PERMUTATION_INT("FLOW_BEAMS",6);
+     using FPermutationDomain=TShaderPermutationDomain<FKernel,FBeams>;
+     BEGIN_SHADER_PARAMETER_STRUCT(FParameters,)
+         SHADER_PARAMETER_STRUCT_INCLUDE(FFlowOpticalParameters,Optics)
+         SHADER_PARAMETER_STRUCT_REF(FBlueNoise,BlueNoise)
++        SHADER_PARAMETER_RDG_TEXTURE(Texture3D,WakeVolume)
++        SHADER_PARAMETER(FVector3f,WakeBounds)
++        SHADER_PARAMETER(FVector4f,WakeProfile)
++        SHADER_PARAMETER(FVector3f,ColdWake)
++        SHADER_PARAMETER(FVector3f,WarmWake)
+         SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>,OutLight)
+         SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>,OutData)
+     END_SHADER_PARAMETER_STRUCT()
+@@ -85,7 +90,7 @@
+         FPermutationDomain Perm(P.PermutationId);
+         const int32 K=Perm.Get<FKernel>();
+         const int32 B=Perm.Get<FBeams>();
+-        if(K==3 || (B!=0 && (K==0 || K==2 || K==5 || (K==8 && B!=5)))) return false;
++        if(K==3 || K==9 || (B!=0 && (K==0 || K==2 || K==5 || (K==8 && B!=5)))) return false;
+         return IsFeatureLevelSupported(P.Platform,ERHIFeatureLevel::SM5) && !IsMobilePlatform(P.Platform);
+     }
+ };
+@@ -214,7 +219,7 @@
+         const bool bCache=(Q.bCacheLighting && bUseLighting) || Packet.Display==EFlowForgeDisplay::ShadowAtlas;
+         const int32 Debug=int32(Packet.Display);
+         const int32 HistoryStyle=int32(Q.Reconstruction);
+-        const int32 Style=Debug+16*HistoryStyle+(L.bShadows ? 128 : 0)+(L.bLighting ? 256 : 0)+(L.bSelfShadow ? 512 : 0);
++        const int32 Style=(Sim.Wake?1024:0)+Debug+16*HistoryStyle+(L.bShadows ? 128 : 0)+(L.bLighting ? 256 : 0)+(L.bSelfShadow ? 512 : 0);
+         const bool bTemporal=HistoryStyle!=0;
+         const bool bHistory=bTemporal && Previous.Radiance && Previous.Geometry && Previous.Revision==Packet.Revision &&
+             Previous.HistoryId==Packet.HistoryId && Previous.Style==Style && Previous.Rect==Rect && Previous.Extent==Low &&
+@@ -255,22 +260,31 @@
+         const FFlowLampGrid* Grid=Board?Board->Grids.Find(&View):nullptr;
+         const bool bListed=Grid && Grid->Active() && Grid->bVolume;
+         const bool bField=bSpots && Live->Medium>0;
++        // Only the opt-in zero-flux setup may reach this path. Real fog
++        // stays on the daytime shader, including visibility of the sun.
++        const bool bPrimeFog=Live && Live->bPrimeFog && !Live->bFog && Live->Table &&
++            Live->Mask==15u && Live->Medium==3 && L.bLighting;
+         const bool bFieldKey=bField && (Live->Medium>=3 || Live->Plate.X<=0.f || !L.bShadows);
+         const int32 Beams=bField?(bFieldKey?5:4):bSpots?(bListed?3:2):(Live && Live->Plate.X>0.f && L.bLighting && L.bShadows)?1:0;
+         const bool bProbe=bPlain && !Packet.Readback.IsEmpty() && Q.bMeasureSpatial;
+-        const bool bMask=bPlain && (Path==3 || bProbe);
++        const bool bWake=Sim.Wake && (Debug==0 || Debug==6);
++        const bool bMask=!bWake && bPlain && (Path==3 || bProbe);
+         const bool bMerge=(Path>=3 && Path!=7 && !Debug && Scale==2 && Rect.Size()==Low*2 &&
+             FMath::Abs(Eye.X)<Packet.Extent.X-.25 && FMath::Abs(Eye.Y)<Packet.Extent.Y-.25 &&
+             Eye.Z>.25 && Eye.Z<2.*Packet.Extent.Z-.25);
+-        int32 ScatterMode=1;
+-        if(bPlain && Path>=2 && Path!=6)
+-        {
+-            ScatterMode=4;
+-            if(!Beams && (Path==4 || Path==7 || Path==8 || Path==9) && Q.Samples==16) ScatterMode=Path>=8?8:5;
+-            if(Beams==5 && (Path==8 || Path==9) && Q.Samples==16) ScatterMode=8;
+-            if(Path==3) ScatterMode=6;
+-        }
+-        if(bProbe) ScatterMode=7;
++        const auto SelectScatter=[&](int32 Variant)
++        {
++            if(bProbe) return 7;
++            if(!bPlain || Path<2 || Path==6) return 1;
++            if(Path==3) return 6;
++            if(Q.Samples==16)
++            {
++                if(!Variant && (Path==4 || Path==7)) return 5;
++                if((!Variant || Variant==5) && (Path==8 || Path==9)) return 8;
++            }
++            return 4;
++        };
++        const int32 ScatterMode=bWake?10:SelectScatter(Beams);
+         if(!Packet.Readback.IsEmpty() || (Packet.bProfile && (Packet.Step==1 || Packet.Step==145)))
+         {
+             UE_LOG(LogTemp,Display,TEXT("FF_DISPATCH step=%d mode=%d kernel=%d merge=%d mask=%d low=%dx%d jobs=%dx%d origin=%d,%d"),
+@@ -349,6 +363,16 @@
+             auto* P=Graph.AllocParameters<FFlowShadeCS::FParameters>();
+             P->Optics=Common;
+             P->BlueNoise=Noise;
++            if(Kernel==10)
++            {
++                P->WakeVolume=Sim.Wake;
++                P->WakeBounds=Sim.WakeBounds;
++                P->WakeProfile=FVector4f(FMath::Clamp(L.WakeGain,0.f,8.f),
++                    FMath::Clamp(L.WakeOpacity,0.f,4.f),FMath::Clamp(L.WakeDetail,0.f,4.f),
++                    FMath::Clamp(L.ShaftGain,0.f,8.f));
++                P->ColdWake=FVector3f(L.ColdWake.R,L.ColdWake.G,L.ColdWake.B);
++                P->WarmWake=FVector3f(L.WarmWake.R,L.WarmWake.G,L.WarmWake.B);
++            }
+             P->OutLight=Graph.CreateUAV(Light);
+             if (Data) P->OutData=Graph.CreateUAV(Data);
+             FComputeShaderUtils::AddPass(Graph,RDG_EVENT_NAME("FlowForge.%s %dx%d",Label,Size.X,Size.Y),
+@@ -362,9 +386,13 @@
+             Common.Visibility=Light;
+             if (!Packet.Readback.IsEmpty()) DumpRGBA(Graph,Light,Packet.Readback+TEXT("-Shadow.f16"));
+         }
+-        if(bField)
+-        {
+-            const FIntVector N=(Live->Medium&1)?FIntVector(160,90,8):FIntVector(240,135,12);
++        if(bField || bPrimeFog)
++        {
++            // One group is enough for the preparation pass, including the
++            // cached primary visibility in the alpha channel.
++            const FIntVector N=bPrimeFog?FIntVector(8,4,2):
++                bWake?((Live->Medium&1)?FIntVector(160,90,16):FIntVector(240,135,28)):
++                ((Live->Medium&1)?FIntVector(160,90,8):FIntVector(240,135,12));
+             auto* Field=Graph.CreateTexture(FRDGTextureDesc::Create3D(N,PF_FloatRGBA,FClearValueBinding::None,
+                 TexCreate_ShaderResource|TexCreate_UAV),TEXT("Lantern.AirLight"));
+             TShaderMapRef<FFlowAirFieldCS> CS(Map);
+@@ -378,11 +406,37 @@
+             P->Diagnostic=Common.MistDebug;
+             P->LightTable=Live->Table; P->DepthTiles=Live->Atlas;
+             P->RailAnchor=Live->Center; P->RailSun=Live->Key;
+-            P->RailTile=bFieldKey?Common.RailTile:FVector3f::ZeroVector;
++            P->RailTile=(bFieldKey || bPrimeFog)?Common.RailTile:FVector3f::ZeroVector;
+             P->OutMedium=Graph.CreateUAV(Field);
+             FComputeShaderUtils::AddPass(Graph,RDG_EVENT_NAME("Lantern.Medium %dx%dx%d",N.X,N.Y,N.Z),
+                 CS,P,FComputeShaderUtils::GetGroupCount(N,FIntVector(8,4,2)));
+-            Common.MistIrradiance=Field;
++            if(bPrimeFog)
++            {
++                // Use the actual lit variant but isolate both UAVs. Do not feed
++                // this result to composition, history, debug or audit reads.
++                const FIntPoint Size(8,8);
++                const int32 Kernel=SelectScatter(5);
++                FFlowShadeCS::FPermutationDomain Variant;
++                Variant.Set<FFlowShadeCS::FKernel>(Kernel);
++                Variant.Set<FFlowShadeCS::FBeams>(5);
++                TShaderMapRef<FFlowShadeCS> PrimeCS(Map,Variant);
++                auto* Prime=Graph.AllocParameters<FFlowShadeCS::FParameters>();
++                Prime->Optics=Common;
++                Prime->Optics.MistIrradiance=Field;
++                Prime->Optics.MistTable=Live->Table;
++                Prime->Optics.MistMask=Live->Mask;
++                Prime->Optics.JobStart=FIntPoint::ZeroValue;
++                Prime->Optics.JobEnd=Prime->Optics.LowSize=Size;
++                Prime->BlueNoise=Noise;
++                Prime->OutLight=Graph.CreateUAV(Make(Size,TEXT("Lantern.PrimeLight")));
++                Prime->OutData=Graph.CreateUAV(Make(Size,TEXT("Lantern.PrimeGeometry")));
++                // The temporary outputs intentionally have no later readers.
++                FComputeShaderUtils::AddPass(Graph,RDG_EVENT_NAME("Lantern.PrimeFog 8x8"),
++                    ERDGPassFlags::Compute | ERDGPassFlags::NeverCull,PrimeCS,Prime,FIntVector(1,1,1));
++                UE_LOG(LogTemp,Display,TEXT("FF_PREAIR frame=%u visible=%d warm=%d"),
++                    GFrameNumberRenderThread,ScatterMode,Kernel);
++            }
++            else Common.MistIrradiance=Field;
+         }
+         FTimer::Stamp(Graph,Meter,5);
+         auto Scatter=Make(Low,TEXT("FlowForge.Scattering"));
+@@ -406,7 +460,7 @@
+             AddClearUAVPass(Graph,Graph.CreateUAV(Scatter),FVector4f(0,0,0,1));
+             AddClearUAVPass(Graph,Graph.CreateUAV(Geometry),FVector4f(0,0,0,0));
+         }
+-        Run(ScatterMode,TEXT("ScatterCS"),Jobs.Size(),Scatter,Geometry);
++        Run(ScatterMode,bWake?TEXT("LitWakeCS"):TEXT("ScatterCS"),Jobs.Size(),Scatter,Geometry);
+         Common.NowLight=Scatter;
+         Common.NowData=Geometry;
+         FTimer::Stamp(Graph,Meter,6);
+--- a/Plugins/FlowForge/Source/FlowForge/Private/FlowForgeView.h
++++ b/Plugins/FlowForge/Source/FlowForge/Private/FlowForgeView.h
+@@ -37,7 +37,8 @@
+ 
+     struct FFields
+     {
+-        TRefCountPtr<IPooledRenderTarget> Velocity, Dye, Pressure, Height, Wisps;
++        TRefCountPtr<IPooledRenderTarget> Velocity, Dye, Pressure, Height, Wisps, Wake, Bricks;
++        FVector3f WakeBounds = FVector3f::ZeroVector;
+         FIntPoint Grid = FIntPoint::ZeroValue;
+         uint32 Revision = 0;
+         uint32 ObstacleKey = 0;
+@@ -66,6 +67,8 @@
+         FIntPoint Grid = FIntPoint::ZeroValue;
+         FVector2f Cell = FVector2f::ZeroVector;
+         int32 Count = 0;
++        FRDGTextureRef Wake = nullptr;
++        FVector3f WakeBounds = FVector3f::ZeroVector;
+     };
+ 
+     // ClearFields/Advection, Injection, Pressure, Density, Light cache, Scatter, Temporal, Resolve
+--- a/Plugins/FlowForge/Source/FlowForge/Private/FlowLantern.cpp
++++ b/Plugins/FlowForge/Source/FlowForge/Private/FlowLantern.cpp
+@@ -518,6 +518,7 @@
+                 Signal.Table=RegisterExternalTexture(Graph,HeaderTexture,TEXT("Lantern.LampTable"));
+                 Signal.Mask=Rig.EnabledMask;
+                 Signal.bFog=Rig.bOnFog;
++                Signal.bPrimeFog=Rig.bPrimeFog;
+                 Signal.Medium=Rig.Medium;
+             }
+         }
+--- a/Plugins/FlowForge/Source/FlowForge/Private/FlowLantern.h
++++ b/Plugins/FlowForge/Source/FlowForge/Private/FlowLantern.h
+@@ -25,6 +25,7 @@
+     FString Audit;
+     int32 Medium=0;
+     bool bFog=false;
++    bool bPrimeFog=false;
+     FVector3f Key=FVector3f::ZeroVector, Center=FVector3f::ZeroVector, Plate=FVector3f::ZeroVector;
+ };
+ 
+--- a/Plugins/FlowForge/Source/FlowForge/Private/PortraitInternal.h
++++ b/Plugins/FlowForge/Source/FlowForge/Private/PortraitInternal.h
+@@ -82,6 +82,7 @@
+         FString Audit;
+         float Night=0.f;
+         bool bOnFog=true,bOnGround=true,bOnPeople=true;
++        bool bPrimeFog=false; // Allow a private warm-up dispatch only.
+         FString Dump;
+         bool Enabled() const { return Atlas!=nullptr; }
+     };
+--- a/Plugins/FlowForge/Source/FlowForge/Private/PortraitRegistration.cpp
++++ b/Plugins/FlowForge/Source/FlowForge/Private/PortraitRegistration.cpp
+@@ -1,4 +1,6 @@
+ #include "FlowPortrait.h"
++#include "Misc/CommandLine.h"
++#include "Misc/Parse.h"
+ #include "FlowPortraitCaster.h"
+ #include "PortraitInternal.h"
+ 
+@@ -587,6 +589,29 @@
+             if(FMath::Max3(L.Flux.X,L.Flux.Y,L.Flux.Z)>0.f) Rig.EnabledMask|=1u<<J;
+             Rig.Lamps.Add(L);
+         }
++        // The fixed sunset rig stays completely dark during setup. Submit the
++        // four-light projection, list and surface passes with zero flux.
++        // Avoid the local medium path while priming. Its cached sun visibility
++        // changes the fog even when all four spotlights are completely dark.
++        if(Rig.Step>=0 && Rig.Step<=1 && Rig.Night==0.f && Rig.EnabledMask==0 && Count==4 &&
++           Frame.Stage==30 && Rig.Policy==0 && Rig.Medium==3 && Rig.Lists==4)
++        {
++            int32 ExcludeInt=0; float ExcludeFloat=0.f;
++            const TCHAR* Cmd=FCommandLine::Get();
++            if(FParse::Param(Cmd,TEXT("ForgePrelight")) &&
++               (FParse::Param(Cmd,TEXT("DuskDemo")) || FParse::Param(Cmd,TEXT("Sunset"))) &&
++               !FParse::Param(Cmd,TEXT("LampNoShadow")) &&
++               !FParse::Value(Cmd,TEXT("LampMask="),ExcludeInt) &&
++               !FParse::Value(Cmd,TEXT("LampOff="),ExcludeInt) &&
++               !FParse::Value(Cmd,TEXT("LampPower="),ExcludeFloat))
++            {
++                Rig.EnabledMask=(1u<<Count)-1;
++                Rig.bPrimeFog=Rig.bOnFog;
++                Rig.bOnFog=false;
++                UE_LOG(LogTemp,Display,TEXT("FF_PRIME step=%d serial=%u mask=%u flux=0"),
++                    Rig.Step,uint32(Rig.Serial),Rig.EnabledMask);
++            }
++        }
+         Rig.Columns=FMath::Min(4,Count);
+         Rig.Tile=FMath::Clamp(SpotSize,128,1024);
+         LightTable=FlowLightTarget(this,LightTable,FIntPoint(Portrait::LampWidth,Portrait::MaxLamps),PF_A32B32G32R32F);
+--- a/Plugins/FlowForge/Source/FlowForge/Public/FlowForgeComponent.h
++++ b/Plugins/FlowForge/Source/FlowForge/Public/FlowForgeComponent.h
+@@ -156,6 +156,43 @@
+     /** Scales extinction along the light ray only. */
+     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Lighting", meta=(ClampMin="0",ClampMax="4"))
+     float SelfShadowStrength = .55f;
++
++    /** Optional second medium. Positive dye enters the 3D plume, while
++        negative inputs still displace the ambient mist on the MAC grid. */
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake")
++    bool bVolumeWake = false;
++
++    /** Half extents XY, height Z in local centimetres. */
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake")
++    FVector WakeBounds = FVector(1152,456,168);
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin="0",ClampMax="8"))
++    float WakeGain = 1.f;
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin="0",ClampMax="4"))
++    float WakeOpacity = 1.f;
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin=".1",ClampMax="6"))
++    float WakeDecay = 1.45f;
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin="0",ClampMax="3"))
++    float WakeLift = 1.f;
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin="0",ClampMax="3"))
++    float WakeCurl = 1.f;
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin="0",ClampMax="4"))
++    float WakeDetail = 1.f;
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake", meta=(ClampMin="0",ClampMax="8"))
++    float ShaftGain = 1.f;
++
++    /** Linear palette at high concentration. The two tracers travel independently. */
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake")
++    FLinearColor ColdWake = FLinearColor(.012f,.74f,1.9f);
++
++    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Volumetric wake")
++    FLinearColor WarmWake = FLinearColor(2.f,.109f,.045f);
+ };
+ 
+ USTRUCT(BlueprintType)
+--- a/Source/FlowForgeLab/FlowGallery.cpp
++++ b/Source/FlowForgeLab/FlowGallery.cpp
+@@ -34,6 +34,27 @@
+ void AFlowStage::ReadControls()
+ {
+     const TCHAR* Cmd=FCommandLine::Get();
++    // Double-clicking the game or pressing Play in the gallery starts the
++    // fusion. An explicit legacy scene and unattended captures remain opt-in.
++    bMistRun=FParse::Param(Cmd,TEXT("MistRun")) || (!bBatch &&
++        !FCString::Stristr(Cmd,TEXT("FlowMode=")) && !FParse::Param(Cmd,TEXT("DuskDemo")) &&
++        !FParse::Param(Cmd,TEXT("FlowRaw")) && !FParse::Param(Cmd,TEXT("ClassicGallery")));
++    if(bMistRun)
++    {
++        if(!FParse::Value(Cmd,TEXT("FlowMode="),Mode)) Mode=7;
++        MotionOffset=Mode==7?-1.36:1.38;
++        if(!bBatch && Mode==7) Take=28;
++        bHelp=FParse::Param(Cmd,TEXT("FlowHUD"));
++        bShowWake=!FParse::Param(Cmd,TEXT("NoWake"));
++        bShowMist=!FParse::Param(Cmd,TEXT("NoMist"));
++        FParse::Value(Cmd,TEXT("WakeSource="),WakeSource);
++        WakeSource=FMath::Clamp(WakeSource,0.f,6.f);
++        FParse::Value(Cmd,TEXT("RunFraming="),RunFraming);
++        FParse::Value(Cmd,TEXT("RunLateral="),RunLateral);
++        FParse::Value(Cmd,TEXT("RunHeight="),RunHeight);
++        FParse::Value(Cmd,TEXT("RunRim="),Backlight);
++        Backlight=FMath::Clamp(Backlight,0.f,5.f);
++    }
+     FParse::Value(Cmd,TEXT("DuetStart="),MotionOffset);
+     FParse::Value(Cmd,TEXT("DuetRate="),MotionSpeed);
+     MotionSpeed=FMath::Clamp(MotionSpeed,.125f,1.f);
+@@ -44,7 +65,7 @@
+     FParse::Value(Cmd,TEXT("InkStage="),InkStage);
+     FParse::Value(Cmd,TEXT("InkDebug="),InkDebug);
+     InkStage=FMath::Clamp(InkStage,16,30);
+-    bDemo=InkStage>=30 && (FParse::Param(Cmd,TEXT("DuskDemo")) ||
++    bDemo=!bMistRun && InkStage>=30 && (FParse::Param(Cmd,TEXT("DuskDemo")) ||
+         (!bBatch && !FParse::Param(Cmd,TEXT("Night")) && !FParse::Param(Cmd,TEXT("Day")) &&
+             !FParse::Param(Cmd,TEXT("Sunset")) && !FParse::Param(Cmd,TEXT("FlowRaw"))));
+     if(bDemo && !FParse::Param(Cmd,TEXT("Day"))) Grille=1;
+@@ -54,17 +75,18 @@
+     bGateStill=FParse::Value(Cmd,TEXT("PanelShift="),PanelShift);
+     FParse::Value(Cmd,TEXT("BeamDebug="),BeamDebug);
+     BeamDebug=FMath::Clamp(BeamDebug,0,9);
+-    bNight=FParse::Param(Cmd,TEXT("Night"));
++    bNight=FParse::Param(Cmd,TEXT("Night")) || (bMistRun && !FParse::Param(Cmd,TEXT("Day")));
+     bSunset=bDemo || FParse::Param(Cmd,TEXT("Sunset"));
+-    LampCount=bNight || bSunset?(InkStage>=30?4:1):0;
++    LampCount=bNight || bSunset?(InkStage>=30?(bMistRun?6:4):1):0;
+     if(!bBatch && LampCount==0)
+     {
+-        LampCount=4;
++        LampCount=bMistRun?6:4;
+         bUseFixtures=false;
+     }
+     if(FParse::Value(Cmd,TEXT("Lamps="),LampCount)) bUseFixtures=true;
+     if(LampCount>16) UE_LOG(LogTemp,Warning,TEXT("FF_LIMIT maximum light count 16, requested %d"),LampCount);
+     LampCount=FMath::Clamp(LampCount,0,16);
++    if(bMistRun) LampLayout=8;
+     FParse::Value(Cmd,TEXT("LampLayout="),LampLayout);
+     FParse::Value(Cmd,TEXT("LampMask="),LampSwitch);
+     FParse::Value(Cmd,TEXT("LampOff="),LampOff);
+@@ -140,6 +162,12 @@
+         Volume->SetActorLocation(FVector(0,0,115));
+         Region->SetBoxExtent(FParse::Param(FCommandLine::Get(),TEXT("ForgeInset"))?FVector(426,251,115):FVector(1600,900,115));
+     }
++    if(bMistRun && !bUseVolume && !FParse::Param(FCommandLine::Get(),TEXT("ForgeInset")))
++    {
++        // Enough headroom for the light cones to reach the hanging pendants.
++        Volume->SetActorLocation(FVector(0,0,177));
++        Region->SetBoxExtent(FVector(1600,900,177));
++    }
+     Region->SetVisibility(true);
+     Region->KeyLight=Sun;
+     for(auto& Driver : Interactors) Driver->Volume=Volume;
+@@ -275,6 +303,7 @@
+     // Only the interactive dusk preset starts with filtered volume lighting.
+     // Tests and clips use per-sample integration unless explicitly requested.
+     if(bDemo && !bBatch) Portrait->LampMedium=Quality>1?4:3;
++    if(bMistRun) { Portrait->LampMedium=Quality>1?4:3; Portrait->LampLists=4; }
+     FParse::Value(Cmd,TEXT("LampFog="),Portrait->LampMedium);
+     FParse::Value(Cmd,TEXT("LampList="),Portrait->LampLists);
+     FParse::Value(Cmd,TEXT("LampCap="),Portrait->ListCapacity);
+@@ -436,6 +465,7 @@
+     Set(TEXT("MotionForceMasked"),1);
+     Set(TEXT("NoiseForce"),1);
+     Region->ResetFlow();
++    bHaveFeet[0]=bHaveFeet[1]=false;
+     for(auto& Driver : Interactors) Driver->ResetTrack();
+ }
+ 
+@@ -443,6 +473,7 @@
+ {
+     if(!Region || bSceneMissing) return;
+     if(!DuetMotion) return;
++    LastRunLens=INDEX_NONE;
+     DuetMotion->Reset(Mode,Test);
+     if(MotionAudit>0 && !DuetMotion->Audit(Folder,Players[0],Players[1],MotionAudit))
+     {
+@@ -581,6 +612,7 @@
+         Region->Obstacles.Reset();
+     }
+ 
++    if(RunningMist()) ConfigureRun();
+     auto Bool=[&](const TCHAR* Key,bool& Flag)
+     {
+         int32 N=0;
+@@ -597,6 +629,11 @@
+     FParse::Value(Cmd,TEXT("ForgeExtinction="),L.Extinction);
+     FParse::Value(Cmd,TEXT("ForgeTurbulence="),L.Turbulence);
+     FParse::Value(Cmd,TEXT("ForgeDecay="),L.DensityDecay);
++    if(RunningMist())
++    {
++        MistExtinction=L.Extinction;
++        UpdateRunOptics();
++    }
+     FParse::Value(Cmd,TEXT("ForgeG="),L.Anisotropy);
+     FParse::Value(Cmd,TEXT("ForgeFalloff="),L.HeightFalloff);
+     FParse::Value(Cmd,TEXT("ForgeDetail="),L.Detail);
+@@ -662,7 +699,7 @@
+     float Lux=Test==4 && Time>=2.5 && Time<3.5 ? 0.f : 5.f;
+     FParse::Value(FCommandLine::Get(),TEXT("ForgeAzimuth="),Azimuth);
+     FParse::Value(FCommandLine::Get(),TEXT("ForgeAltitude="),Altitude);
+-    Lux*=1.f-.932f*Night;
++    Lux*=1.f-(RunningMist()?.856f:.932f)*Night;
+     FParse::Value(FCommandLine::Get(),TEXT("ForgeLux="),Lux);
+     if(bOrbitLight) Azimuth+=float(T0)*45.f;
+     if(InkJump>=0 && Step>=InkJump) Azimuth+=117.f;
+@@ -755,6 +792,12 @@
+     P.ColorSaturation=FVector4(1,1,1,.97);
+     P.bOverride_BloomIntensity=true;
+     P.BloomIntensity=.18f;
++    if(bMistRun)
++    {
++        P.bOverride_BloomThreshold=true;
++        P.BloomThreshold=.77f;
++        FParse::Value(FCommandLine::Get(),TEXT("RunBloom="),P.BloomIntensity);
++    }
+     PC->bShowMouseCursor=true;
+     if(PC->PlayerCameraManager) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+ }
+@@ -768,7 +811,11 @@
+         auto* Mesh=Players[I].Get();
+         if(!Mesh->IsVisible()) continue;
+         DuetMotion->Pose(Mesh,I,Now);
+-        if(Route==3 && Dt>0) Interactors[I]->TrackSkinned(Mesh,Dt);
++        if(Route==3 && Dt>0)
++        {
++            if(RunningMist()) TrailStep(I,Now,Dt);
++            else Interactors[I]->TrackSkinned(Mesh,Dt);
++        }
+     }
+     UpdateFixtures(Time);
+     LightPortraits();
+@@ -1019,6 +1066,23 @@
+         Eye=FVector(-60.,0.,1550.);
+         Fov=73;
+     }
++    if(RunningMist() && !bSolo && (Take==0 || (Take>=21 && Take<=28)))
++    {
++        const int32 Lens=RunLens(Clock);
++        if(LastRunLens!=Lens)
++        {
++            if(LastRunLens!=INDEX_NONE)
++            {
++                // Discard screen history, never the persistent world fields.
++                if(PC->PlayerCameraManager) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
++                if(Portrait) Portrait->CutHistory();
++                Region->CutHistory();
++            }
++            LastRunLens=Lens;
++            UE_LOG(LogTemp,Display,TEXT("FF_RUN_LENS frame=%d time=%.5f take=%d lens=%d"),Step,Clock,Take,Lens);
++        }
++        RunCamera(Lens,Clock,Hero,Partner,Eye,Target,Fov);
++    }
+     if(InkCut>=0 && Step>=InkCut)
+     {
+         Eye=Target+(Eye-Target).RotateAngleAxis(125.,FVector::UpVector);
+@@ -1122,7 +1186,9 @@
+             Region->Emit(S);
+         }
+     }
+-    else if(Mode==6 || Mode==7)
++    // Gallery jets belong to the legacy demo. Only the footsteps colour
++    // the two advected channels during a Mist Run performance.
++    else if((Mode==6 || Mode==7) && !RunningMist())
+     {
+         for (int I=0; I<2; ++I)
+         {
+@@ -1233,6 +1299,17 @@
+     auto Press=[&](const FKey& Key) { return PC->WasInputKeyJustPressed(Key); };
+     auto Down=[&](const FKey& Key) { return PC->IsInputKeyDown(Key); };
+     bool Change=false;
++    if(RunningMist() && !bExplore)
++    {
++        if(Press(EKeys::A)) { bShowWake=!bShowWake; UpdateRunOptics(); }
++        if(Press(EKeys::S) && Portrait)
++        {
++            Portrait->bLitFog=!Portrait->bLitFog;
++            if(!bRunning) LightPortraits();
++            Region->CutHistory();
++        }
++        if(Press(EKeys::D)) { bShowMist=!bShowMist; UpdateRunOptics(); }
++    }
+     if(Press(EKeys::Y)) { InkStage=InkStage==30?24:30; BeamDebug=0; InkDebug=0; InkStudy=-1; Change=true; }
+     if(Press(EKeys::Seven) && Portrait)
+     {
+@@ -1312,7 +1389,12 @@
+     if(Press(EKeys::V)) SwitchRoute(Route==3 ? 1 : Route+1);
+     if(!bExplore && Press(EKeys::X) && (Mode==6 || Mode==7))
+     {
+-        if(Take>=0 && Take<4) ++Take;
++        if(RunningMist() && !bSolo)
++        {
++            const int32 Last=Mode==7?28:27;
++            Take=(Take>=21 && Take<Last)?Take+1:(Take>=Last?0:21);
++        }
++        else if(Take>=0 && Take<4) ++Take;
+         else if(Take==4) Take=6;
+         else if(Take==6) Take=7;
+         else if(Take==7) Take=9;
+@@ -1347,6 +1429,7 @@
+         else
+         {
+             Region->StartRecording();
++            bHaveFeet[0]=bHaveFeet[1]=false;
+             for(auto& Driver : Interactors) Driver->ResetTrack();
+             Step=0; T=0.; bRunning=true;
+             TapeState=1;
+@@ -1366,7 +1449,8 @@
+     {
+         TapeState=0;
+         Quality=(Quality+1)%4;
+-        Region->ApplyQuality(EFlowForgeQuality(Quality));
++        if(RunningMist()) Configure();
++        else Region->ApplyQuality(EFlowForgeQuality(Quality));
+         Region->Performance.ScatterMode=InkStage>=26?9:0;
+         FParse::Value(FCommandLine::Get(),TEXT("MistMode="),Region->Performance.ScatterMode);
+         Region->ResetFlow();
+--- a/Source/FlowForgeLab/FlowHUD.cpp
++++ b/Source/FlowForgeLab/FlowHUD.cpp
+@@ -50,12 +50,24 @@
+                 TEXT("Raw taps"),TEXT("Skinned motion"),TEXT("Reconstruction")};
+             Box(26,27,303,118,Panel);
+             Box(26,27,3,118,Saffron);
+-            Text(FString::Printf(TEXT("FLOWFORGE    /    3.0     +   0%d     %.2fx"),Id-5,Preview->PlaybackSpeed()),47,36,Saffron,.94f);
+-            Text(Chapter[Id-6],46,56,White,1.56f);
+-            Text(FString::Printf(TEXT("%s    /    %s"),Route[Preview->Path()],
++            const bool Running=Preview->InMistRun();
++            if(Running)
++                Text(FString::Printf(TEXT("FLOWFORGE    /    MIST RUN      %.2fx"),Preview->PlaybackSpeed()),47,36,Saffron,.94f);
++            else Text(FString::Printf(TEXT("FLOWFORGE    /    3.0     +   0%d     %.2fx"),Id-5,Preview->PlaybackSpeed()),47,36,Saffron,.94f);
++            Text(Running?TEXT("Ellen & Astra"):Chapter[Id-6],46,56,White,1.56f);
++            const TCHAR* PathLabel=Running && Preview->Path()==3?TEXT("Volume wake"):Route[Preview->Path()];
++            Text(FString::Printf(TEXT("%s    /    %s"),PathLabel,
+                 Preview->Path()==3 ? *Preview->ViewName() : TEXT("A / B")),47,93,Dim,.96f);
+             const TCHAR* Style=Preview->InkDisplay()?Pass[Preview->InkDisplay()]:Ink[FMath::Clamp(Preview->CharacterVersion()-16,0,int32(UE_ARRAY_COUNT(Ink))-1)];
+-            Text(FString::Printf(TEXT("%s%s"),Style,Preview->OrbitLight()?TEXT("   /   Orbit"):TEXT("")),47,116,Saffron,1.f);
++            if(Running && Preview->Path()==3 && Preview->GetPortrait())
++            {
++                const auto& L=M->Look;
++                Text(FString::Printf(TEXT("Trail %s    /    Beam %s    /    Mist %s"),
++                    L.WakeOpacity>0.f?TEXT("on"):TEXT("off"),
++                    Preview->GetPortrait()->bLitFog?TEXT("on"):TEXT("off"),
++                    L.Extinction>0.f?TEXT("on"):TEXT("off")),47,116,Saffron,.96f);
++            }
++            else Text(FString::Printf(TEXT("%s%s"),Style,Preview->OrbitLight()?TEXT("   /   Orbit"):TEXT("")),47,116,Saffron,1.f);
+             if(Preview->TapeMode())
+             {
+                 const TCHAR* Label=Preview->TapeMode()==1 ? TEXT("Recording   /   F5 to save") :
+@@ -66,7 +78,9 @@
+             }
+             const float Bottom=H/K-104;
+             Box(26,Bottom,925,83,Panel);
+-            Text(TEXT("Y   2.4 / 3.0     J   Version     U   Masks     O   Filter     I   Sun orbit     [  ]   Sun     X   Camera     Z   Slow     P   Pause"),45,Bottom+6,White,1.01f);
++            if(Running && !Preview->IsExploring())
++                Text(TEXT("A   Colour trails      S   Beams in fog      D   Fog bank      X   Camera      Z   Speed      P   Pause      R   Restart"),45,Bottom+6,White,1.01f);
++            else Text(TEXT("Y   2.4 / 3.0     J   Version     U   Masks     O   Filter     I   Sun orbit     [  ]   Sun     X   Camera     Z   Slow     P   Pause"),45,Bottom+6,White,1.01f);
+             Text(TEXT("1 - 6   Scenes      V   Fog path      Space   Mist      B   Debug      L   Light      K   Shadow      T   History      Q   Quality"),45,Bottom+31,Dim,.97f);
+             Text(Preview->IsExploring() ? TEXT("WASD   Move      Mouse   Look      E / C   Height      Shift   Fast      F   Back      H   Hide      Esc   Quit") :
+                 TEXT("Arrows   Orbit      F   Camera      G   GPU      F7   Pillars      F8   Cast      Tab   Fluid lab      H   Hide      Esc   Quit"),
+--- a/Source/FlowForgeLab/FlowStage.h
++++ b/Source/FlowForgeLab/FlowStage.h
+@@ -50,6 +50,7 @@
+     int32 CharacterVersion() const { return InkStage; }
+     int32 InkDisplay() const { return InkDebug; }
+     const UFlowPortraitComponent* GetPortrait() const { return Portrait; }
++    bool InMistRun() const { return RunningMist(); }
+     float FillTimeMS() const;
+     bool OrbitLight() const { return bOrbitLight; }
+     float PlaybackSpeed() const { return bRunning ? MotionSpeed : 0.f; }
+@@ -87,6 +88,19 @@
+     bool bNight=false,bSunset=false,bStillLamp=false,bLampShadows=true,bShowLamp=true;
+     float LampPower=1.f,Night=0.f;
+     int32 Grille=0,BeamDebug=0;
++    // Optional paired run on the gallery track.
++    bool bMistRun=false,bShowWake=true,bShowMist=true;
++    float Backlight=1.f,WakeSource=.88f,WakeLight=1.f,WakeAlpha=1.f,MistExtinction=.005f;
++    float RunFraming=1.f,RunLateral=1.f,RunHeight=0.f;
++    FVector ShoeHistory[4]={};
++    bool bHaveFeet[2]={};
++    bool RunningMist() const { return bMistRun && (Mode==6 || Mode==7) && Test==0 && !bUseVolume; }
++    void ConfigureRun();
++    void UpdateRunOptics();
++    void TrailStep(int32 Index,double Now,float Dt);
++    int32 LastRunLens=INDEX_NONE;
++    int32 RunLens(double Clock) const;
++    void RunCamera(int32 Lens,double Clock,FVector A,FVector B,FVector& Eye,FVector& Target,float& Fov) const;
+     void BuildFixtures();
+     void UpdateFixtures(double Time);
+     float PanelShift=0.f;
+--- a/Source/FlowForgeLab/GalleryLamps.cpp
++++ b/Source/FlowForgeLab/GalleryLamps.cpp
+@@ -39,7 +39,7 @@
+     for(int32 J=0;J<LampCount;++J)
+     {
+         ForgeSet::FMesh FrameMesh,LampMesh;
+-        Pendant(FrameMesh,LampMesh,J%4==1);
++        Pendant(FrameMesh,LampMesh,J%4==1 || (LampLayout==8 && J%4==3));
+         for(int32 K=0;K<2;++K)
+         {
+             UMaterialInterface* Metal=LoadObject<UMaterialInterface>(nullptr,K?
+@@ -84,7 +84,7 @@
+         const double Phase=T0*.83+I*.9;
+         const double S=FMath::Sin(Phase),C=FMath::Cos(Phase);
+         const double Lane=double(I+.5)/LampCount;
+-        const FLinearColor Colors[4]={
++        FLinearColor Colors[4]={
+             FLinearColor(1.f,.55f,.245f),FLinearColor(.19f,.52f,1.f),
+             FLinearColor(1.f,.28f,.125f),FLinearColor(.94f,.6f,.255f)};
+         FVector Target=Center+Lift*75;
+@@ -92,7 +92,51 @@
+         L.Importance=I==0?2.f:1.f;
+         L.bShadows=bLampShadows;
+         L.InnerDegrees=14; L.OuterDegrees=29; L.Range=630.f;
+-        if(LampLayout==1 || (LampLayout==0 && I>=4))
++        if(LampLayout==8 && I<6)
++        {
++            // Keep the pendants, BRDF, shadow atlas and beam volume on the same
++            // transforms. The key pair sweeps across the two runners.
++            Colors[0]=FLinearColor(1.f,.53f,.235f);
++            Colors[1]=FLinearColor(.14f,.52f,1.f);
++            Colors[2]=FLinearColor(1.f,.325f,.096f);
++            Colors[3]=FLinearColor(.17f,.39f,1.f);
++            if(I<2)
++            {
++                const double Sweep=FMath::Sin(T0*.96+I*2.7);
++                L.Position=Center+FVector(Sign*(142.+30.*C),Sign*(227.+12.*S),314.+11.*C);
++                Target=Center+FVector(38.*S,-Sign*(31.+79.*Sweep),98.+15.*C);
++                L.Range=725.f;
++                L.InnerDegrees=9.1f; L.OuterDegrees=20.8f;
++                Bright=I?2.57f:2.64f;
++            }
++            else if(I<4)
++            {
++                L.Position=FVector(Sign*512.,-Sign*226.,342.);
++                Target=FVector(Sign*354.+46.*S,Sign*72.,17.);
++                L.InnerDegrees=8.2f; L.OuterDegrees=17.f; L.Range=764.f;
++                Bright=4.9f;
++            }
++            else
++            {
++                // A narrower pair grazes the wake. The two headings cancel
++                // laterally in a turn so use their signed longitudinal motion.
++                const double Trailing=-.5*(
++                    FMath::Cos(FMath::DegreesToRadians(double(DuetMotion->Heading(0,Now))))+
++                    FMath::Cos(FMath::DegreesToRadians(double(DuetMotion->Heading(1,Now)))));
++                const double Spread=FMath::SmoothStep(117.,400.,FMath::Abs(A.Y-B.Y));
++                const double PhaseB=T0*1.23+I*1.67;
++                const double Track=FMath::Sin(PhaseB);
++                L.Position=Center+FVector(Trailing*(268.+51.*C)+41.*Sign,
++                    Sign*(236.+26.*S),277.+14.*S);
++                Target=Center+FVector(Trailing*(136.+64.*Track),
++                    Sign*(-32.+131.*Spread+62.*Track),19.);
++                L.InnerDegrees=4.5f; L.OuterDegrees=11.6f; L.Range=681.f;
++                Colors[0]=FLinearColor(1.f,.42f,.09f);
++                Colors[1]=FLinearColor(.16f,.64f,1.f);
++                Bright=Backlight*(I==4?5.8f:4.48f);
++            }
++        }
++        else if(LampLayout==1 || (LampLayout==0 && I>=4))
+         {
+             // Stationary pools covering the length of the aisle.
+             const double X=(Lane-.5)*2540.;
+--- /dev/null
++++ b/Source/FlowForgeLab/MistRun.cpp
+@@ -0,0 +1,223 @@
++#include "FlowStage.h"
++
++#include "Components/PoseableMeshComponent.h"
++#include "DuetMotion.h"
++#include "Misc/CommandLine.h"
++
++void AFlowStage::ConfigureRun()
++{
++    const TCHAR* Cmd=FCommandLine::Get();
++    auto& L=Region->Look;
++    auto& Q=Region->Performance;
++    L.bVolumeWake=true;
++    L.InitialMist=1.09f;
++    L.MistTint=FLinearColor(.43f,.58f,.81f);
++    L.Ambient=FLinearColor(.068f,.103f,.195f);
++    L.Turbulence=86;
++    L.Wind=FVector2D(9.,7.);
++    L.Vorticity=3.45f;
++    L.Extinction=.0059f;
++    L.VelocityDecay=1.24f;
++    L.DensityDecay=.168f;
++    L.Recovery=.242f;
++    L.HeightFalloff=2.78f;
++    L.Detail=.87f;
++    L.Anisotropy=.25f;
++    L.WakeGain=.76f;
++    L.WakeOpacity=.88f;
++    L.WakeDetail=.92f;
++    L.WakeDecay=1.42f;
++    L.WakeCurl=1.36f;
++    L.WakeLift=.88f;
++    L.ShaftGain=1.04f;
++    Q.Samples=Quality==3?96:Quality==2?65:Quality==1?38:23;
++    Q.bBlueNoise=false;
++    if(Quality==3) Q.Width=608;
++    FParse::Value(Cmd,TEXT("WakeGain="),L.WakeGain);
++    FParse::Value(Cmd,TEXT("WakeOpacity="),L.WakeOpacity);
++    FParse::Value(Cmd,TEXT("WakeLift="),L.WakeLift);
++    FParse::Value(Cmd,TEXT("WakeCurl="),L.WakeCurl);
++    FParse::Value(Cmd,TEXT("WakeDetail="),L.WakeDetail);
++    FParse::Value(Cmd,TEXT("WakeDecay="),L.WakeDecay);
++    FParse::Value(Cmd,TEXT("ShaftGain="),L.ShaftGain);
++    FParse::Value(Cmd,TEXT("MistReturn="),L.Recovery);
++    FParse::Value(Cmd,TEXT("MistDrag="),L.VelocityDecay);
++    if(FParse::Param(Cmd,TEXT("WakeReverse"))) Swap(L.WarmWake,L.ColdWake);
++    WakeLight=L.WakeGain;
++    WakeAlpha=L.WakeOpacity;
++}
++
++void AFlowStage::UpdateRunOptics()
++{
++    // Comparing the layers does not flush the field or restart the animation.
++    Region->Look.Extinction=bShowMist?MistExtinction:0.f;
++    Region->Look.WakeGain=bShowWake?WakeLight:0.f;
++    Region->Look.WakeOpacity=bShowWake?WakeAlpha:0.f;
++    Region->CutHistory();
++}
++
++void AFlowStage::TrailStep(int32 Index,double Now,float Dt)
++{
++    auto* Mesh=Players[Index].Get();
++    const FVector Root=DuetMotion->Position(Index,Now);
++    const FVector Ahead=FRotator(0.,DuetMotion->Heading(Index,Now),0.).Vector();
++    const FVector Across=FVector::CrossProduct(FVector::UpVector,Ahead);
++    const FVector Up(0,0,1);
++    const float SampleSpeed=float(DuetMotion->Speed(Index,Now));
++    const float Speed=bFixedPose || SampleSpeed<.001f ? 0.f : SampleSpeed;
++    const float Run=FMath::SmoothStep(25.f,265.f,Speed);
++    const float Pace=Speed/300.f;
++    const float Amount=Interactors[Index]->bDye ? WakeSource*Pace*(.27f+.73f*Run) : 0.f;
++    const bool Stir=Interactors[Index]->bStir;
++    const FLinearColor Color=Index?FLinearColor(1.f,.042f,.001f):FLinearColor(.001f,.55f,1.f);
++    int32 Slot=0;
++    auto Source=[&](FVector P,float Radius,float Dye,FVector Force,float Spin,float Spread)
++    {
++        // All six slots remain present, including on a stationary foot. The
++        // fixed step integrator can therefore mix adjacent samples by index.
++        FFlowForgeSource S;
++        S.Position=P;
++        S.Radius=Radius;
++        S.Color=Color;
++        S.Density=Dye;
++        S.Seed=11+Index*271+Slot++*47;
++        if(Stir)
++        {
++            S.Velocity=FVector2D(Force);
++            S.Spin=Spin;
++            S.Expansion=Spread;
++        }
++        Region->Emit(S);
++    };
++    // Part the bank at the knees. Negative mass is applied only to the
++    // suspended mist. The coloured plume is free to fold back into that gap.
++    Source(Root+Ahead*15.+Up*22.,43.f,-3.55f*Pace,Ahead*(1.32*Speed),0,Speed*3.6f);
++    Source(Root-Ahead*24.+Up*24.,29.f,14.5f*Amount,-Ahead*(Speed*1.58),0,Speed*.77f);
++    for(int32 Foot=0;Foot<2;++Foot)
++    {
++        const int32 I=Index*2+Foot;
++        const double Side=Foot?1.:-1.;
++        const double Shoe=Index?16.668:11.792;
++        const FTransform Ankle=Mesh->GetSocketTransform(Foot?TEXT("foot_r"):TEXT("foot_l"));
++        const FVector Heel=Ankle.TransformPosition(FVector(-2.3,0,-Shoe-.32));
++        const FVector Toe=Ankle.TransformPosition(FVector(Index?14.9:15.2,0,-Shoe+.04));
++        const FVector Center=(Heel+Toe)*.5;
++        FVector Delta=bHaveFeet[Index]?Center-ShoeHistory[I]:FVector::ZeroVector;
++        ShoeHistory[I]=Center;
++        if(Delta.SizeSquared()>10000.) Delta=FVector::ZeroVector;
++        const FVector V=Delta/FMath::Max(.001,double(Dt));
++        const float Low=1.f-FMath::SmoothStep(1.6f,18.f,float(FMath::Min(Heel.Z,Toe.Z)-Root.Z));
++        const float Drop=FMath::Clamp(float(-V.Z/236.),0.f,1.f);
++        const float Lift=FMath::Clamp(float(V.Z/196.),0.f,1.f);
++        const float Contact=Low*(.58f+.85f*Drop+.48f*Lift);
++        const FVector FootAt=Center-Delta*.5;
++        const FVector Push=-Ahead*(1.27+.97*Contact)+Across*(Side*(1.26+.59*Contact));
++        const float Spin=float(Side)*Speed*(6.9f+6.7f*Contact);
++        Source(FootAt-Ahead*6.+Up*9.,22.f+5.f*Contact,Amount*(5.8f+24.f*Contact),
++            Push*Speed,Spin,Speed*(.8f+2.9f*Contact));
++        // The raised back foot peels off a secondary wisp. Its height, phase
++        // and lateral position are all inherited from the evaluated pose.
++        const float Back=FMath::SmoothStep(-14.f,38.f,float((Root-FootAt)|Ahead));
++        const FVector Scuff=FootAt-Ahead*(17.+15.*Back)+Across*(15.*Side)+Up*(19.+14.*Lift+5.*Back);
++        Source(Scuff,19.f+4.f*Back,Amount*(2.4f+16.f*Back+8.7f*Lift),
++            (Across*(Side*.8)-Ahead*2.67)*Speed,-Spin*.85f,Speed*.62f);
++    }
++    bHaveFeet[Index]=true;
++}
++
++int32 AFlowStage::RunLens(double Clock) const
++{
++    if(Take!=28) return Take;
++    if(Mode!=7) return 0;
++    // Match cuts to the runners, independently of frame rate, slow motion
++    // and replays. Two laps share the path but exhibit different angles.
++    const double U=(MotionOffset+Clock+1.36)/DuetMotion->Duration();
++    const double Beat=U-2.*FMath::FloorToDouble(U*.5);
++    if(Beat<.218) return 0;
++    if(Beat<.354) return 23;
++    if(Beat<.507) return 22;
++    if(Beat<.717) return 0;
++    if(Beat<.852) return 25;
++    if(Beat<1.184) return 21;
++    if(Beat<1.337) return 26;
++    if(Beat<1.502) return 0;
++    if(Beat<1.709) return 27;
++    if(Beat<1.899) return 22;
++    return 24;
++}
++
++void AFlowStage::RunCamera(int32 Lens,double Clock,FVector A,FVector B,FVector& Eye,FVector& Target,float& Fov) const
++{
++    // The two runners bend in opposite directions. Use the midpoint and the
++    // lane spacing, never the ill-defined average of their two yaw angles.
++    const FVector Center=(A+B)*.5;
++    const double Phase=UE_TWO_PI*(MotionOffset+Clock)/DuetMotion->Duration();
++    const double Spread=FMath::SmoothStep(117.,400.,FMath::Abs(A.Y-B.Y));
++    const double Track=FMath::Sin(Phase*2.-.53);
++    const double Drift=FMath::Cos(Phase*2.+.91);
++    const double Y=FMath::Clamp(double(RunLateral),-1.1,1.1);
++    const double W=1.-Spread;
++    // Both lenses and their sightlines stay inside the rows of columns.
++    FVector Place(-381.+60.*Track-64.*Spread,(144.+83.*Track)*W+54.*Drift*Spread,
++        149.+32.*Track+161.*Spread);
++    FVector Focus(59.*W*(.72+.28*Track)-43.*Spread,0,79.-25.*Spread);
++    double Angle=60.+12.*Spread;
++    if(Lens==21)
++    {
++        Place=FVector(384.+48.*Spread,-177.*W-39.*Drift,241.+108.*Spread+22.*Track);
++        Focus=FVector(58.*W-43.*Spread,0,76.-10.*Spread);
++        Angle=65.+9.*Spread;
++    }
++    if(Lens==22)
++    {
++        Place=FVector(-202.+65.*Track,105.*W+40.*Drift,482.+81.*Spread);
++        Focus=FVector(66.*W-48.*Spread,0,33.+36.*Spread);
++        Angle=69.+9.*Spread;
++    }
++    if(Lens==23)
++    {
++        Place=FVector(-182.-199.*Spread,246.-173.*Spread,116.+176.*Spread);
++        Focus=FVector(66.*W,0,80.-15.*Spread);
++        Angle=71.7+8.*Spread;
++    }
++    if(Lens==24)
++    {
++        Place=FVector(-305.-128.*Spread,51.*Drift,124.+92.*Spread);
++        Focus=FVector(0,0,108.-34.*Spread);
++        Angle=50.+22.*Spread;
++    }
++    if(Lens==25)
++    {
++        Place=FVector(333.+102.*Spread,143.*Spread+73.*Track,158.+111.*Spread);
++        Focus=FVector(23.*W-63.*Spread,0,77.-8.*Spread);
++        Angle=66.+7.*Spread;
++    }
++    if(Lens==26)
++    {
++        // Skim the surface of the bank with the pendants at the top of frame.
++        Place=FVector(-410.-54.*Spread,81.+35.*Drift,81.+144.*Spread);
++        Focus=FVector(61.*W-45.*Spread,0,96.-17.*Spread);
++        Angle=64.+12.*Spread;
++    }
++    if(Lens==27)
++    {
++        // A wider reverse along the floor shows both envelopes opening out.
++        Place=FVector(478.+60.*Spread,-53.-41.*Drift,147.+119.*Spread);
++        Focus=FVector(76.*W-54.*Spread,0,69.-24.*Spread);
++        Angle=61.+11.*Spread;
++    }
++    if(Take==28)
++    {
++        if(Lens==26) Place.Y*=.19;
++        if(Lens==0)
++        {
++            const double U=(MotionOffset+Clock+1.36)/DuetMotion->Duration();
++            if(U-2.*FMath::FloorToDouble(U*.5)>=1.) Place.Y*=-1.;
++        }
++    }
++    Place.Y*=Y;
++    Place.Z+=FMath::Clamp(double(RunHeight),-100.,220.);
++    Eye=Center+Place;
++    Target=Center+Focus;
++    Fov=FMath::Clamp(float(Angle)*RunFraming,31.f,99.f);
++}

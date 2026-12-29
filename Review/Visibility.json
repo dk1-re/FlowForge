@@ -1,0 +1,1484 @@
+{
+  "sha256": "6e6a8de17c3d418059661992375f4c2410b08469c1cc9344cd2889e4432ab85f",
+  "frames": 240,
+  "fps": 30,
+  "panel": [
+    640,
+    360
+  ],
+  "border": 2,
+  "pixels": 226416,
+  "bothColorsAboveOnePerMille": 240,
+  "counts": {
+    "cyan": {
+      "min": 1215,
+      "median": 5820.5,
+      "max": 22189,
+      "medianPercent": 2.571,
+      "minimumAt": 140
+    },
+    "orange": {
+      "min": 286,
+      "median": 6544.0,
+      "max": 15140,
+      "medianPercent": 2.89,
+      "minimumAt": 0
+    },
+    "scatter": {
+      "min": 73648,
+      "median": 98284.5,
+      "max": 156222,
+      "medianPercent": 43.409,
+      "minimumAt": 12
+    },
+    "fog": {
+      "min": 177413,
+      "median": 190608.0,
+      "max": 202911,
+      "medianPercent": 84.185,
+      "minimumAt": 36
+    }
+  },
+  "perFrame": [
+    {
+      "cyan": 5578,
+      "orange": 286,
+      "scatter": 81983,
+      "fog": 182829
+    },
+    {
+      "cyan": 5882,
+      "orange": 446,
+      "scatter": 82044,
+      "fog": 182644
+    },
+    {
+      "cyan": 6074,
+      "orange": 890,
+      "scatter": 81596,
+      "fog": 181962
+    },
+    {
+      "cyan": 6025,
+      "orange": 1644,
+      "scatter": 80896,
+      "fog": 181785
+    },
+    {
+      "cyan": 5968,
+      "orange": 2338,
+      "scatter": 79498,
+      "fog": 181335
+    },
+    {
+      "cyan": 5830,
+      "orange": 3102,
+      "scatter": 77426,
+      "fog": 179404
+    },
+    {
+      "cyan": 5626,
+      "orange": 3788,
+      "scatter": 75708,
+      "fog": 178313
+    },
+    {
+      "cyan": 4897,
+      "orange": 4110,
+      "scatter": 75051,
+      "fog": 177568
+    },
+    {
+      "cyan": 4603,
+      "orange": 4320,
+      "scatter": 74296,
+      "fog": 177773
+    },
+    {
+      "cyan": 3753,
+      "orange": 4482,
+      "scatter": 74328,
+      "fog": 177753
+    },
+    {
+      "cyan": 3425,
+      "orange": 4782,
+      "scatter": 74225,
+      "fog": 177869
+    },
+    {
+      "cyan": 3915,
+      "orange": 5104,
+      "scatter": 73710,
+      "fog": 177496
+    },
+    {
+      "cyan": 4823,
+      "orange": 5334,
+      "scatter": 73648,
+      "fog": 177869
+    },
+    {
+      "cyan": 5066,
+      "orange": 5454,
+      "scatter": 73868,
+      "fog": 179261
+    },
+    {
+      "cyan": 5288,
+      "orange": 5374,
+      "scatter": 74785,
+      "fog": 181975
+    },
+    {
+      "cyan": 5365,
+      "orange": 5410,
+      "scatter": 75685,
+      "fog": 183891
+    },
+    {
+      "cyan": 4891,
+      "orange": 5674,
+      "scatter": 76282,
+      "fog": 185234
+    },
+    {
+      "cyan": 3972,
+      "orange": 5692,
+      "scatter": 77112,
+      "fog": 186579
+    },
+    {
+      "cyan": 3889,
+      "orange": 5498,
+      "scatter": 77393,
+      "fog": 186775
+    },
+    {
+      "cyan": 3986,
+      "orange": 5122,
+      "scatter": 77997,
+      "fog": 187084
+    },
+    {
+      "cyan": 4835,
+      "orange": 4912,
+      "scatter": 77675,
+      "fog": 187260
+    },
+    {
+      "cyan": 5178,
+      "orange": 4924,
+      "scatter": 76520,
+      "fog": 186774
+    },
+    {
+      "cyan": 6190,
+      "orange": 5352,
+      "scatter": 76057,
+      "fog": 185786
+    },
+    {
+      "cyan": 6879,
+      "orange": 6014,
+      "scatter": 75810,
+      "fog": 184478
+    },
+    {
+      "cyan": 7290,
+      "orange": 6780,
+      "scatter": 75486,
+      "fog": 183834
+    },
+    {
+      "cyan": 6998,
+      "orange": 7358,
+      "scatter": 75072,
+      "fog": 183692
+    },
+    {
+      "cyan": 6234,
+      "orange": 7866,
+      "scatter": 74864,
+      "fog": 183056
+    },
+    {
+      "cyan": 5705,
+      "orange": 7880,
+      "scatter": 74975,
+      "fog": 182684
+    },
+    {
+      "cyan": 5321,
+      "orange": 7574,
+      "scatter": 77007,
+      "fog": 182325
+    },
+    {
+      "cyan": 5141,
+      "orange": 7360,
+      "scatter": 81938,
+      "fog": 181608
+    },
+    {
+      "cyan": 5249,
+      "orange": 7142,
+      "scatter": 86575,
+      "fog": 180363
+    },
+    {
+      "cyan": 5696,
+      "orange": 6732,
+      "scatter": 89446,
+      "fog": 179626
+    },
+    {
+      "cyan": 6398,
+      "orange": 6750,
+      "scatter": 89992,
+      "fog": 178395
+    },
+    {
+      "cyan": 7404,
+      "orange": 6584,
+      "scatter": 89811,
+      "fog": 177754
+    },
+    {
+      "cyan": 7759,
+      "orange": 6934,
+      "scatter": 88809,
+      "fog": 177577
+    },
+    {
+      "cyan": 8040,
+      "orange": 6966,
+      "scatter": 87567,
+      "fog": 177575
+    },
+    {
+      "cyan": 7546,
+      "orange": 7088,
+      "scatter": 87186,
+      "fog": 177413
+    },
+    {
+      "cyan": 7439,
+      "orange": 6922,
+      "scatter": 87882,
+      "fog": 177858
+    },
+    {
+      "cyan": 7158,
+      "orange": 6800,
+      "scatter": 89503,
+      "fog": 178622
+    },
+    {
+      "cyan": 6331,
+      "orange": 6982,
+      "scatter": 92071,
+      "fog": 179697
+    },
+    {
+      "cyan": 5852,
+      "orange": 6896,
+      "scatter": 95396,
+      "fog": 180921
+    },
+    {
+      "cyan": 6217,
+      "orange": 7138,
+      "scatter": 98902,
+      "fog": 182099
+    },
+    {
+      "cyan": 6957,
+      "orange": 7332,
+      "scatter": 103065,
+      "fog": 184402
+    },
+    {
+      "cyan": 7170,
+      "orange": 7946,
+      "scatter": 106205,
+      "fog": 186400
+    },
+    {
+      "cyan": 7013,
+      "orange": 8642,
+      "scatter": 110346,
+      "fog": 187646
+    },
+    {
+      "cyan": 6523,
+      "orange": 9710,
+      "scatter": 115734,
+      "fog": 188300
+    },
+    {
+      "cyan": 6480,
+      "orange": 10260,
+      "scatter": 120958,
+      "fog": 187776
+    },
+    {
+      "cyan": 5750,
+      "orange": 10668,
+      "scatter": 126032,
+      "fog": 187332
+    },
+    {
+      "cyan": 5393,
+      "orange": 11069,
+      "scatter": 131882,
+      "fog": 185687
+    },
+    {
+      "cyan": 5640,
+      "orange": 11108,
+      "scatter": 136924,
+      "fog": 184076
+    },
+    {
+      "cyan": 6837,
+      "orange": 11126,
+      "scatter": 141932,
+      "fog": 183728
+    },
+    {
+      "cyan": 7209,
+      "orange": 10994,
+      "scatter": 143801,
+      "fog": 183784
+    },
+    {
+      "cyan": 7415,
+      "orange": 10452,
+      "scatter": 145088,
+      "fog": 183754
+    },
+    {
+      "cyan": 8022,
+      "orange": 10322,
+      "scatter": 145616,
+      "fog": 183755
+    },
+    {
+      "cyan": 8589,
+      "orange": 10134,
+      "scatter": 146459,
+      "fog": 184484
+    },
+    {
+      "cyan": 8940,
+      "orange": 9346,
+      "scatter": 148702,
+      "fog": 185583
+    },
+    {
+      "cyan": 9296,
+      "orange": 8524,
+      "scatter": 150479,
+      "fog": 186629
+    },
+    {
+      "cyan": 9950,
+      "orange": 7960,
+      "scatter": 153421,
+      "fog": 188142
+    },
+    {
+      "cyan": 10080,
+      "orange": 7358,
+      "scatter": 155427,
+      "fog": 188522
+    },
+    {
+      "cyan": 10102,
+      "orange": 6988,
+      "scatter": 156139,
+      "fog": 189251
+    },
+    {
+      "cyan": 10448,
+      "orange": 6788,
+      "scatter": 156154,
+      "fog": 189647
+    },
+    {
+      "cyan": 10281,
+      "orange": 6752,
+      "scatter": 156222,
+      "fog": 189591
+    },
+    {
+      "cyan": 10447,
+      "orange": 7168,
+      "scatter": 155810,
+      "fog": 189455
+    },
+    {
+      "cyan": 9694,
+      "orange": 8202,
+      "scatter": 154896,
+      "fog": 188648
+    },
+    {
+      "cyan": 8716,
+      "orange": 9386,
+      "scatter": 153466,
+      "fog": 188744
+    },
+    {
+      "cyan": 8016,
+      "orange": 10454,
+      "scatter": 152255,
+      "fog": 190128
+    },
+    {
+      "cyan": 7345,
+      "orange": 11366,
+      "scatter": 150744,
+      "fog": 190396
+    },
+    {
+      "cyan": 6747,
+      "orange": 12484,
+      "scatter": 147956,
+      "fog": 190772
+    },
+    {
+      "cyan": 5965,
+      "orange": 13098,
+      "scatter": 144469,
+      "fog": 192166
+    },
+    {
+      "cyan": 5372,
+      "orange": 13092,
+      "scatter": 140758,
+      "fog": 192872
+    },
+    {
+      "cyan": 4766,
+      "orange": 12558,
+      "scatter": 136588,
+      "fog": 192871
+    },
+    {
+      "cyan": 4225,
+      "orange": 12204,
+      "scatter": 132132,
+      "fog": 193162
+    },
+    {
+      "cyan": 4163,
+      "orange": 11860,
+      "scatter": 128954,
+      "fog": 193509
+    },
+    {
+      "cyan": 5504,
+      "orange": 11828,
+      "scatter": 125318,
+      "fog": 192648
+    },
+    {
+      "cyan": 6751,
+      "orange": 11346,
+      "scatter": 121984,
+      "fog": 191541
+    },
+    {
+      "cyan": 7097,
+      "orange": 10653,
+      "scatter": 120341,
+      "fog": 192304
+    },
+    {
+      "cyan": 7101,
+      "orange": 9902,
+      "scatter": 118953,
+      "fog": 192350
+    },
+    {
+      "cyan": 7192,
+      "orange": 9614,
+      "scatter": 117876,
+      "fog": 192216
+    },
+    {
+      "cyan": 7239,
+      "orange": 9693,
+      "scatter": 116183,
+      "fog": 190725
+    },
+    {
+      "cyan": 7289,
+      "orange": 9650,
+      "scatter": 113419,
+      "fog": 190083
+    },
+    {
+      "cyan": 7468,
+      "orange": 9456,
+      "scatter": 109454,
+      "fog": 188944
+    },
+    {
+      "cyan": 7706,
+      "orange": 8960,
+      "scatter": 106139,
+      "fog": 187562
+    },
+    {
+      "cyan": 7623,
+      "orange": 8506,
+      "scatter": 103700,
+      "fog": 186554
+    },
+    {
+      "cyan": 7469,
+      "orange": 8500,
+      "scatter": 101704,
+      "fog": 186051
+    },
+    {
+      "cyan": 7472,
+      "orange": 8254,
+      "scatter": 100565,
+      "fog": 185584
+    },
+    {
+      "cyan": 7429,
+      "orange": 7790,
+      "scatter": 99922,
+      "fog": 186511
+    },
+    {
+      "cyan": 7156,
+      "orange": 7750,
+      "scatter": 99273,
+      "fog": 187712
+    },
+    {
+      "cyan": 6922,
+      "orange": 7660,
+      "scatter": 100644,
+      "fog": 188342
+    },
+    {
+      "cyan": 6636,
+      "orange": 7582,
+      "scatter": 101361,
+      "fog": 188441
+    },
+    {
+      "cyan": 6011,
+      "orange": 7312,
+      "scatter": 102766,
+      "fog": 190007
+    },
+    {
+      "cyan": 5293,
+      "orange": 6978,
+      "scatter": 105075,
+      "fog": 190526
+    },
+    {
+      "cyan": 4512,
+      "orange": 6622,
+      "scatter": 108387,
+      "fog": 190632
+    },
+    {
+      "cyan": 4067,
+      "orange": 6944,
+      "scatter": 110823,
+      "fog": 190806
+    },
+    {
+      "cyan": 3646,
+      "orange": 6864,
+      "scatter": 112966,
+      "fog": 191408
+    },
+    {
+      "cyan": 3425,
+      "orange": 6794,
+      "scatter": 115996,
+      "fog": 191288
+    },
+    {
+      "cyan": 3217,
+      "orange": 6618,
+      "scatter": 119122,
+      "fog": 191486
+    },
+    {
+      "cyan": 3307,
+      "orange": 6504,
+      "scatter": 120775,
+      "fog": 191177
+    },
+    {
+      "cyan": 3002,
+      "orange": 6248,
+      "scatter": 121728,
+      "fog": 191532
+    },
+    {
+      "cyan": 2734,
+      "orange": 6074,
+      "scatter": 122669,
+      "fog": 191763
+    },
+    {
+      "cyan": 2525,
+      "orange": 5924,
+      "scatter": 123199,
+      "fog": 192052
+    },
+    {
+      "cyan": 2590,
+      "orange": 6260,
+      "scatter": 123421,
+      "fog": 192606
+    },
+    {
+      "cyan": 2624,
+      "orange": 6144,
+      "scatter": 122561,
+      "fog": 193586
+    },
+    {
+      "cyan": 2628,
+      "orange": 5876,
+      "scatter": 121794,
+      "fog": 194877
+    },
+    {
+      "cyan": 2443,
+      "orange": 5478,
+      "scatter": 121127,
+      "fog": 196103
+    },
+    {
+      "cyan": 2555,
+      "orange": 5040,
+      "scatter": 120940,
+      "fog": 196354
+    },
+    {
+      "cyan": 2312,
+      "orange": 4642,
+      "scatter": 120365,
+      "fog": 196362
+    },
+    {
+      "cyan": 2265,
+      "orange": 4310,
+      "scatter": 120186,
+      "fog": 196820
+    },
+    {
+      "cyan": 2084,
+      "orange": 4304,
+      "scatter": 119016,
+      "fog": 197527
+    },
+    {
+      "cyan": 2047,
+      "orange": 4562,
+      "scatter": 118156,
+      "fog": 197561
+    },
+    {
+      "cyan": 2090,
+      "orange": 4700,
+      "scatter": 118475,
+      "fog": 197669
+    },
+    {
+      "cyan": 2223,
+      "orange": 4918,
+      "scatter": 119116,
+      "fog": 197645
+    },
+    {
+      "cyan": 2118,
+      "orange": 4742,
+      "scatter": 119228,
+      "fog": 197192
+    },
+    {
+      "cyan": 2174,
+      "orange": 4628,
+      "scatter": 119820,
+      "fog": 197239
+    },
+    {
+      "cyan": 2238,
+      "orange": 4442,
+      "scatter": 119476,
+      "fog": 196944
+    },
+    {
+      "cyan": 2496,
+      "orange": 4406,
+      "scatter": 120002,
+      "fog": 196434
+    },
+    {
+      "cyan": 2443,
+      "orange": 4106,
+      "scatter": 119761,
+      "fog": 196441
+    },
+    {
+      "cyan": 2485,
+      "orange": 3780,
+      "scatter": 120086,
+      "fog": 196467
+    },
+    {
+      "cyan": 2597,
+      "orange": 3238,
+      "scatter": 120281,
+      "fog": 195774
+    },
+    {
+      "cyan": 2572,
+      "orange": 3010,
+      "scatter": 120740,
+      "fog": 195519
+    },
+    {
+      "cyan": 2338,
+      "orange": 2772,
+      "scatter": 120752,
+      "fog": 195778
+    },
+    {
+      "cyan": 2069,
+      "orange": 2760,
+      "scatter": 120656,
+      "fog": 195534
+    },
+    {
+      "cyan": 2274,
+      "orange": 2664,
+      "scatter": 120326,
+      "fog": 195693
+    },
+    {
+      "cyan": 2365,
+      "orange": 2646,
+      "scatter": 120118,
+      "fog": 194837
+    },
+    {
+      "cyan": 2526,
+      "orange": 2538,
+      "scatter": 119697,
+      "fog": 194048
+    },
+    {
+      "cyan": 2372,
+      "orange": 2232,
+      "scatter": 119321,
+      "fog": 193476
+    },
+    {
+      "cyan": 2259,
+      "orange": 2202,
+      "scatter": 117976,
+      "fog": 192901
+    },
+    {
+      "cyan": 2099,
+      "orange": 2216,
+      "scatter": 116087,
+      "fog": 192194
+    },
+    {
+      "cyan": 1872,
+      "orange": 2450,
+      "scatter": 113967,
+      "fog": 191293
+    },
+    {
+      "cyan": 1804,
+      "orange": 2736,
+      "scatter": 111795,
+      "fog": 190460
+    },
+    {
+      "cyan": 1498,
+      "orange": 2838,
+      "scatter": 109212,
+      "fog": 189098
+    },
+    {
+      "cyan": 1583,
+      "orange": 3022,
+      "scatter": 106190,
+      "fog": 187964
+    },
+    {
+      "cyan": 1789,
+      "orange": 3180,
+      "scatter": 102767,
+      "fog": 187424
+    },
+    {
+      "cyan": 2052,
+      "orange": 3338,
+      "scatter": 99816,
+      "fog": 187427
+    },
+    {
+      "cyan": 2217,
+      "orange": 3258,
+      "scatter": 96887,
+      "fog": 187263
+    },
+    {
+      "cyan": 2201,
+      "orange": 2940,
+      "scatter": 94486,
+      "fog": 186295
+    },
+    {
+      "cyan": 2209,
+      "orange": 2986,
+      "scatter": 92502,
+      "fog": 185333
+    },
+    {
+      "cyan": 2173,
+      "orange": 3082,
+      "scatter": 90254,
+      "fog": 184747
+    },
+    {
+      "cyan": 1954,
+      "orange": 3162,
+      "scatter": 88203,
+      "fog": 185427
+    },
+    {
+      "cyan": 1697,
+      "orange": 3226,
+      "scatter": 87186,
+      "fog": 186463
+    },
+    {
+      "cyan": 1362,
+      "orange": 3336,
+      "scatter": 87332,
+      "fog": 187967
+    },
+    {
+      "cyan": 1215,
+      "orange": 2830,
+      "scatter": 88638,
+      "fog": 190313
+    },
+    {
+      "cyan": 1396,
+      "orange": 2572,
+      "scatter": 90560,
+      "fog": 192680
+    },
+    {
+      "cyan": 1704,
+      "orange": 2094,
+      "scatter": 92730,
+      "fog": 194028
+    },
+    {
+      "cyan": 1904,
+      "orange": 1708,
+      "scatter": 93880,
+      "fog": 195910
+    },
+    {
+      "cyan": 1957,
+      "orange": 1626,
+      "scatter": 93343,
+      "fog": 197389
+    },
+    {
+      "cyan": 1963,
+      "orange": 1598,
+      "scatter": 93272,
+      "fog": 197863
+    },
+    {
+      "cyan": 2075,
+      "orange": 1614,
+      "scatter": 93213,
+      "fog": 198478
+    },
+    {
+      "cyan": 2448,
+      "orange": 1780,
+      "scatter": 91770,
+      "fog": 198446
+    },
+    {
+      "cyan": 2891,
+      "orange": 1758,
+      "scatter": 90408,
+      "fog": 198440
+    },
+    {
+      "cyan": 3216,
+      "orange": 1826,
+      "scatter": 89350,
+      "fog": 197913
+    },
+    {
+      "cyan": 3298,
+      "orange": 1856,
+      "scatter": 88564,
+      "fog": 196739
+    },
+    {
+      "cyan": 3412,
+      "orange": 1808,
+      "scatter": 87117,
+      "fog": 195875
+    },
+    {
+      "cyan": 3666,
+      "orange": 1780,
+      "scatter": 86357,
+      "fog": 194637
+    },
+    {
+      "cyan": 3801,
+      "orange": 1876,
+      "scatter": 85053,
+      "fog": 193912
+    },
+    {
+      "cyan": 3953,
+      "orange": 2066,
+      "scatter": 84810,
+      "fog": 193102
+    },
+    {
+      "cyan": 4289,
+      "orange": 2386,
+      "scatter": 84116,
+      "fog": 192211
+    },
+    {
+      "cyan": 4460,
+      "orange": 2506,
+      "scatter": 83916,
+      "fog": 191870
+    },
+    {
+      "cyan": 4721,
+      "orange": 2644,
+      "scatter": 83941,
+      "fog": 191942
+    },
+    {
+      "cyan": 4908,
+      "orange": 2814,
+      "scatter": 84293,
+      "fog": 191731
+    },
+    {
+      "cyan": 5099,
+      "orange": 3014,
+      "scatter": 84604,
+      "fog": 191859
+    },
+    {
+      "cyan": 5270,
+      "orange": 2890,
+      "scatter": 84751,
+      "fog": 191929
+    },
+    {
+      "cyan": 5531,
+      "orange": 2882,
+      "scatter": 84838,
+      "fog": 191601
+    },
+    {
+      "cyan": 5733,
+      "orange": 3000,
+      "scatter": 84884,
+      "fog": 191780
+    },
+    {
+      "cyan": 5769,
+      "orange": 3052,
+      "scatter": 85172,
+      "fog": 191660
+    },
+    {
+      "cyan": 5615,
+      "orange": 3160,
+      "scatter": 84956,
+      "fog": 191368
+    },
+    {
+      "cyan": 5553,
+      "orange": 3320,
+      "scatter": 84793,
+      "fog": 191322
+    },
+    {
+      "cyan": 5276,
+      "orange": 3478,
+      "scatter": 85834,
+      "fog": 191997
+    },
+    {
+      "cyan": 4860,
+      "orange": 3506,
+      "scatter": 86141,
+      "fog": 191611
+    },
+    {
+      "cyan": 4506,
+      "orange": 3694,
+      "scatter": 85922,
+      "fog": 191609
+    },
+    {
+      "cyan": 4238,
+      "orange": 3766,
+      "scatter": 86136,
+      "fog": 192459
+    },
+    {
+      "cyan": 4166,
+      "orange": 3740,
+      "scatter": 86821,
+      "fog": 192165
+    },
+    {
+      "cyan": 4169,
+      "orange": 3636,
+      "scatter": 88008,
+      "fog": 191746
+    },
+    {
+      "cyan": 4332,
+      "orange": 3550,
+      "scatter": 87654,
+      "fog": 191713
+    },
+    {
+      "cyan": 4381,
+      "orange": 3416,
+      "scatter": 89028,
+      "fog": 191978
+    },
+    {
+      "cyan": 4492,
+      "orange": 3428,
+      "scatter": 90266,
+      "fog": 191435
+    },
+    {
+      "cyan": 4560,
+      "orange": 3412,
+      "scatter": 90253,
+      "fog": 191010
+    },
+    {
+      "cyan": 4699,
+      "orange": 3356,
+      "scatter": 89388,
+      "fog": 192173
+    },
+    {
+      "cyan": 4985,
+      "orange": 3370,
+      "scatter": 90412,
+      "fog": 191662
+    },
+    {
+      "cyan": 5368,
+      "orange": 3390,
+      "scatter": 90212,
+      "fog": 191235
+    },
+    {
+      "cyan": 5811,
+      "orange": 3395,
+      "scatter": 88523,
+      "fog": 191354
+    },
+    {
+      "cyan": 6147,
+      "orange": 3546,
+      "scatter": 88301,
+      "fog": 190595
+    },
+    {
+      "cyan": 6362,
+      "orange": 3709,
+      "scatter": 87320,
+      "fog": 190316
+    },
+    {
+      "cyan": 6219,
+      "orange": 3911,
+      "scatter": 85592,
+      "fog": 191050
+    },
+    {
+      "cyan": 6270,
+      "orange": 4100,
+      "scatter": 85826,
+      "fog": 191223
+    },
+    {
+      "cyan": 6805,
+      "orange": 4324,
+      "scatter": 84339,
+      "fog": 191714
+    },
+    {
+      "cyan": 7497,
+      "orange": 4622,
+      "scatter": 84934,
+      "fog": 192658
+    },
+    {
+      "cyan": 8280,
+      "orange": 4962,
+      "scatter": 85238,
+      "fog": 193656
+    },
+    {
+      "cyan": 9051,
+      "orange": 5278,
+      "scatter": 84432,
+      "fog": 195022
+    },
+    {
+      "cyan": 9362,
+      "orange": 5490,
+      "scatter": 84891,
+      "fog": 196165
+    },
+    {
+      "cyan": 9911,
+      "orange": 5714,
+      "scatter": 84685,
+      "fog": 196972
+    },
+    {
+      "cyan": 10613,
+      "orange": 5916,
+      "scatter": 84223,
+      "fog": 197823
+    },
+    {
+      "cyan": 11532,
+      "orange": 6238,
+      "scatter": 84033,
+      "fog": 197070
+    },
+    {
+      "cyan": 12346,
+      "orange": 6642,
+      "scatter": 82987,
+      "fog": 197205
+    },
+    {
+      "cyan": 12935,
+      "orange": 7054,
+      "scatter": 82562,
+      "fog": 195594
+    },
+    {
+      "cyan": 13761,
+      "orange": 7480,
+      "scatter": 82289,
+      "fog": 195728
+    },
+    {
+      "cyan": 14606,
+      "orange": 7896,
+      "scatter": 82809,
+      "fog": 193681
+    },
+    {
+      "cyan": 15089,
+      "orange": 8276,
+      "scatter": 83719,
+      "fog": 193487
+    },
+    {
+      "cyan": 15943,
+      "orange": 8682,
+      "scatter": 85199,
+      "fog": 192039
+    },
+    {
+      "cyan": 16850,
+      "orange": 9170,
+      "scatter": 87582,
+      "fog": 192402
+    },
+    {
+      "cyan": 17378,
+      "orange": 9592,
+      "scatter": 89360,
+      "fog": 192215
+    },
+    {
+      "cyan": 17392,
+      "orange": 10128,
+      "scatter": 90598,
+      "fog": 192182
+    },
+    {
+      "cyan": 17646,
+      "orange": 10506,
+      "scatter": 91348,
+      "fog": 191060
+    },
+    {
+      "cyan": 17537,
+      "orange": 10952,
+      "scatter": 91800,
+      "fog": 189991
+    },
+    {
+      "cyan": 16445,
+      "orange": 11214,
+      "scatter": 91829,
+      "fog": 188309
+    },
+    {
+      "cyan": 15823,
+      "orange": 11304,
+      "scatter": 90834,
+      "fog": 186979
+    },
+    {
+      "cyan": 15330,
+      "orange": 11158,
+      "scatter": 91115,
+      "fog": 187241
+    },
+    {
+      "cyan": 14017,
+      "orange": 10988,
+      "scatter": 91305,
+      "fog": 186825
+    },
+    {
+      "cyan": 13615,
+      "orange": 10794,
+      "scatter": 93687,
+      "fog": 188106
+    },
+    {
+      "cyan": 13513,
+      "orange": 10970,
+      "scatter": 95060,
+      "fog": 189373
+    },
+    {
+      "cyan": 13389,
+      "orange": 10542,
+      "scatter": 95531,
+      "fog": 189945
+    },
+    {
+      "cyan": 13254,
+      "orange": 10060,
+      "scatter": 97073,
+      "fog": 190621
+    },
+    {
+      "cyan": 13354,
+      "orange": 9678,
+      "scatter": 97848,
+      "fog": 189982
+    },
+    {
+      "cyan": 13497,
+      "orange": 9322,
+      "scatter": 98721,
+      "fog": 189243
+    },
+    {
+      "cyan": 14189,
+      "orange": 8524,
+      "scatter": 99978,
+      "fog": 188657
+    },
+    {
+      "cyan": 15450,
+      "orange": 7704,
+      "scatter": 100935,
+      "fog": 187712
+    },
+    {
+      "cyan": 16860,
+      "orange": 7276,
+      "scatter": 101395,
+      "fog": 185882
+    },
+    {
+      "cyan": 18300,
+      "orange": 7248,
+      "scatter": 102755,
+      "fog": 184999
+    },
+    {
+      "cyan": 19575,
+      "orange": 7006,
+      "scatter": 103228,
+      "fog": 183724
+    },
+    {
+      "cyan": 20783,
+      "orange": 7112,
+      "scatter": 103884,
+      "fog": 183641
+    },
+    {
+      "cyan": 21601,
+      "orange": 7974,
+      "scatter": 103839,
+      "fog": 183144
+    },
+    {
+      "cyan": 22189,
+      "orange": 8500,
+      "scatter": 104166,
+      "fog": 182847
+    },
+    {
+      "cyan": 22143,
+      "orange": 8730,
+      "scatter": 105829,
+      "fog": 182900
+    },
+    {
+      "cyan": 21871,
+      "orange": 8706,
+      "scatter": 108135,
+      "fog": 183824
+    },
+    {
+      "cyan": 21663,
+      "orange": 8526,
+      "scatter": 110895,
+      "fog": 185472
+    },
+    {
+      "cyan": 21298,
+      "orange": 8292,
+      "scatter": 115198,
+      "fog": 188511
+    },
+    {
+      "cyan": 20976,
+      "orange": 8134,
+      "scatter": 119111,
+      "fog": 190424
+    },
+    {
+      "cyan": 20869,
+      "orange": 8354,
+      "scatter": 123492,
+      "fog": 191227
+    },
+    {
+      "cyan": 20717,
+      "orange": 9048,
+      "scatter": 127484,
+      "fog": 193324
+    },
+    {
+      "cyan": 20614,
+      "orange": 9696,
+      "scatter": 131178,
+      "fog": 196703
+    },
+    {
+      "cyan": 20443,
+      "orange": 9822,
+      "scatter": 135721,
+      "fog": 199714
+    },
+    {
+      "cyan": 19773,
+      "orange": 9668,
+      "scatter": 139370,
+      "fog": 202033
+    },
+    {
+      "cyan": 18816,
+      "orange": 10072,
+      "scatter": 143160,
+      "fog": 202911
+    },
+    {
+      "cyan": 17699,
+      "orange": 10568,
+      "scatter": 147930,
+      "fog": 202286
+    },
+    {
+      "cyan": 16915,
+      "orange": 11260,
+      "scatter": 150127,
+      "fog": 201379
+    },
+    {
+      "cyan": 16571,
+      "orange": 12242,
+      "scatter": 149618,
+      "fog": 199832
+    },
+    {
+      "cyan": 16442,
+      "orange": 13408,
+      "scatter": 146103,
+      "fog": 196265
+    },
+    {
+      "cyan": 16916,
+      "orange": 14362,
+      "scatter": 140852,
+      "fog": 192490
+    },
+    {
+      "cyan": 17359,
+      "orange": 15140,
+      "scatter": 131874,
+      "fog": 189456
+    },
+    {
+      "cyan": 17175,
+      "orange": 14872,
+      "scatter": 124167,
+      "fog": 187419
+    },
+    {
+      "cyan": 16161,
+      "orange": 14150,
+      "scatter": 119433,
+      "fog": 185471
+    }
+  ]
+}
