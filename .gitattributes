@@ -1,0 +1,7 @@
+* -text
+*.md text eol=lf
+*.cmd text eol=crlf
+*.ush linguist-language=HLSL
+*.usf linguist-language=HLSL
+FlowForgeLab/Plugins/UEFluid2DSample/** linguist-vendored
+Review/** linguist-documentation
