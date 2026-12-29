@@ -1,0 +1,106 @@
+// Per-view, post-opaque lamp assignment. Each group covers either 8x8
+// samples or four 8x8 quads. The two bitsets intentionally differ.
+#include "/Engine/Public/Platform.ush"
+
+Texture2D<float> ZSource;
+Texture2D GridLamps;
+RWStructuredBuffer<uint2> GridOut;
+int2 GridStart;
+int2 GridPixels;
+int2 GridSize;
+float3 GridOrigin;
+float3 GridRight;
+float3 GridUp;
+float3 GridForward;
+float2 GridDeviceZ;
+uint GridAll;
+uint GridLimit;
+uint GridSide;
+
+groupshared uint NearBits;
+groupshared uint FarBits;
+groupshared uint FoundSurface;
+groupshared uint FoundVolume;
+
+// Maximum supporting distance along a unit normal over the intersection
+// of the sphere and the cone. cosPhi = dot(planeNormal, spotAxis).
+// If the normal is inside the cone, the support is the full range.
+// Otherwise it is on the cone rim or at the vertex.
+float Reach(float cosPhi,float c,float s,float radius)
+{
+    float t=cosPhi*c+sqrt(saturate(1.-cosPhi*cosPhi))*s;
+    return radius*(cosPhi>=c ? 1. : max(t,0.));
+}
+
+bool InsidePlane(float3 n,float3 a,float4 axis,float s,float radius)
+{
+    return dot(n,a)+Reach(dot(n,axis.xyz),axis.w,s,radius)>-1.;
+}
+
+float LinearDistance(uint zbits)
+{
+    return min(1.e7,GridDeviceZ.y/max(asfloat(zbits)-GridDeviceZ.x,1.e-10));
+}
+
+[numthreads(8,8,1)]
+void AssignLightsCS(uint3 group:SV_GroupID,uint3 lane:SV_GroupThreadID,uint index:SV_GroupIndex)
+{
+    if(index==0)
+    {
+        NearBits=0; FarBits=asuint(1.);
+        FoundSurface=0; FoundVolume=0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    int2 origin=int2(group.xy)*int(GridSide);
+    uint closest=0,farthest=asuint(1.);
+    for(uint y=lane.y;y<GridSide;y+=8)
+    for(uint x=lane.x;x<GridSide;x+=8)
+    {
+        int2 p=origin+int2(x,y);
+        if(all(p<GridPixels))
+        {
+            uint z=asuint(max(0.,ZSource.Load(int3(p+GridStart,0))));
+            closest=max(z,closest);
+            farthest=min(z,farthest);
+        }
+    }
+    // The gallery uses UE's reversed, positive device depth.
+    InterlockedMax(NearBits,closest);
+    InterlockedMin(FarBits,farthest);
+    GroupMemoryBarrierWithGroupSync();
+    if(index<16 && (GridAll&(1u<<index))!=0)
+    {
+        float4 loc=GridLamps.Load(int3(0,index,0));
+        float4 axis=GridLamps.Load(int3(1,index,0));
+        float3 a=loc.xyz-GridOrigin;
+        float s=sqrt(saturate(1.-axis.w*axis.w));
+        float z=dot(GridForward,a);
+        float k=dot(axis.xyz,GridForward);
+        float lo=z-Reach(-k,axis.w,s,loc.w);
+        float hi=z+Reach( k,axis.w,s,loc.w);
+        bool visible=hi>=-1. && lo<=LinearDistance(FarBits)+1.;
+        // View-local pixel boundaries padded for numerical edge cases.
+        float2 a0=(origin-1.)/GridPixels*float2(2,-2)+float2(-1,1);
+        float2 a1=(origin+int(GridSide)+1.)/GridPixels*float2(2,-2)+float2(-1,1);
+        visible=visible && InsidePlane(normalize( GridRight-a0.x*GridForward),a,axis,s,loc.w);
+        visible=visible && InsidePlane(normalize(-GridRight+a1.x*GridForward),a,axis,s,loc.w);
+        visible=visible && InsidePlane(normalize(-GridUp+a0.y*GridForward),a,axis,s,loc.w);
+        visible=visible && InsidePlane(normalize( GridUp-a1.y*GridForward),a,axis,s,loc.w);
+        if(visible)
+        {
+            // Light before the first opaque pixel can still scatter in fog.
+            InterlockedOr(FoundVolume,1u<<index);
+            if(hi>=LinearDistance(NearBits)-1.) InterlockedOr(FoundSurface,1u<<index);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(index==0)
+    {
+        uint a=FoundSurface,b=FoundVolume;
+        uint na=countbits(a),nb=countbits(b);
+        uint flags=na|(nb<<5);
+        if(na>GridLimit) { a=GridAll; flags|=1024u; }
+        if(nb>GridLimit) { b=GridAll; flags|=2048u; }
+        GridOut[group.y*GridSize.x+group.x]=uint2(a|(b<<16),flags);
+    }
+}

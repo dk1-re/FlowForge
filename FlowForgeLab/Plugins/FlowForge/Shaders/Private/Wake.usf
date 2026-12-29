@@ -1,0 +1,162 @@
+// FlowForge | Two 3D footprint tracers over the projected gallery flow.
+// XY = cold/warm concentrations, Z = rising speed (cm/s), W = short-lived heat.
+// Pass 0 is a single semi-Lagrangian update. Passes 1 and 2 use the same
+// characteristic for a predictor and a neighbourhood-limited reverse correction.
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+
+int3 WakeSize;
+float3 WakeBounds;
+float4 Plane;        // inverse slab size, half-texel MAC offsets
+float4 Drift;        // fixed dt, loss/s, buoyancy multiplier, curl multiplier
+float Seconds;
+int SourceCount;
+float4 Plume[16];    // local centre and radius
+float4 Flux[16];     // integrated mass A/B, spin energy, seed
+Texture2D<float2> Flow;
+Texture2D<float> Blockers;
+Texture3D<float4> Prior;
+Texture3D<float4> Estimate;
+Texture3D<uint> Bricks;
+SamplerState TrilinearClamp;
+RWTexture3D<float4> NextWake;
+RWTexture3D<uint> NextBricks;
+
+groupshared uint Occupied;
+groupshared uint Written;
+
+float3 BrickSpan() { return float3(2.*WakeBounds.xy,WakeBounds.z)/float3(WakeSize); }
+float2 PlaneUV(float3 p) { return p.xy*Plane.xy+.5; }
+
+float3 Velocity(float3 p,float rise)
+{
+    float2 uv=PlaneUV(p);
+    float2 wind=float2(Flow.SampleLevel(TrilinearClamp,uv-float2(Plane.z,0.),0).x,
+                       Flow.SampleLevel(TrilinearClamp,uv-float2(0.,Plane.w),0).y);
+    // The projected gust drives the base. Perpendicular waves at different
+    // scales roll up the lifted sheet without adding planar divergence.
+    float3 q=p*float3(.042,.051,.058);
+    float t=Seconds;
+    float3 a=sin(q.yzx+float3(.84,-1.41,.53)*t);
+    float3 b=cos(q.zxy*1.79+float3(.94,-.67,-.81)*t);
+    float3 curl=a+float3(.69,-.64,.77)*b;
+    float twist=sin(.49*(q.x+q.y)-t*.86);
+    curl.xy+=float2(.68,-.68)*twist;
+    float lift=smoothstep(0.,17.,p.z);
+    float3 v=float3(wind*(.82-.38*smoothstep(18.,126.,p.z)),rise);
+    v+=curl*float3(31.,34.,28.)*Drift.w;
+    v.z*=lift;
+    // A characteristic never crosses a complete brick. This is also the
+    // reason the one-brick dilation in the activity test is conservative.
+    float3 cap=BrickSpan()*2.45/max(.001,Drift.x);
+    return clamp(v,-cap,cap);
+}
+
+float4 Limit(float3 uv,float4 corrected)
+{
+    int3 base=int3(floor(uv*float3(WakeSize)-.5));
+    float4 lo=65504.,hi=-65504.;
+    [unroll] for(int i=0;i<8;i++)
+    {
+        int3 n=int3(i&1,(i>>1)&1,i>>2);
+        float4 x=Prior.Load(int4(clamp(base+n,0,WakeSize-1),0));
+        lo=min(lo,x);
+        hi=max(hi,x);
+    }
+    return clamp(corrected,lo,hi);
+}
+
+float4 TraceVolume(int3 cell,float3 p,float3 uv)
+{
+    float2 inPlane=PlaneUV(p);
+    if(Blockers.SampleLevel(TrilinearClamp,inPlane,0)>p.z) return 0.;
+    float4 original=Prior.Load(int4(cell,0));
+    float3 v=Velocity(p,original.z);
+    float3 back=p-Drift.x*v;
+    float3 delta=(v*Drift.x)/float3(2.*WakeBounds.xy,WakeBounds.z);
+    float4 m;
+#if WAKE_PASS==2
+    float4 predicted=Estimate.Load(int4(cell,0));
+    float4 rev=Estimate.SampleLevel(TrilinearClamp,uv+delta,0);
+    m=Limit(uv-delta,predicted+.5*(original-rev));
+#else
+    m=Prior.SampleLevel(TrilinearClamp,uv-delta,0);
+#endif
+    if(any(abs(back.xy)>WakeBounds.xy) || back.z<0. || back.z>WakeBounds.z ||
+        Blockers.SampleLevel(TrilinearClamp,PlaneUV(back),0)>back.z ||
+        Blockers.SampleLevel(TrilinearClamp,PlaneUV((p+back)*.5),0)>(p.z+back.z)*.5)
+        m=0.;
+#if WAKE_PASS==1
+    return m;
+#else
+    float dt=Drift.x;
+    // Cool a little faster than the pigment. A hot footfall climbs, opens
+    // into a cooler curl and thins out well before the next lap arrives.
+    m.xy*=exp2(-1.442695*dt*Drift.y);
+    m.w*=exp2(-1.442695*dt*(Drift.y+2.05));
+    float lifted=Drift.z*(12.+58.*saturate(m.w));
+    m.z=lerp(lifted,m.z,exp(-1.7*dt));
+    float2 added=0.;
+    float spin=0.;
+    [loop] for(int i=0;i<SourceCount;++i)
+    {
+        float3 r=(p-Plume[i].xyz)/Plume[i].w;
+        r.z*=1.23;
+        float sq=dot(r,r);
+        [branch] if(sq<2.25)
+        {
+            float pattern=1.+.165*sin(4.1*r.x-3.3*r.z+Flux[i].w+2.8*r.y);
+            float w=exp2(-2.53*sq)*smoothstep(0.,.76,2.25-sq)*pattern;
+            float2 dose=Flux[i].xy*w;
+            added+=dose;
+            spin+=(dose.x+dose.y)*Flux[i].z;
+        }
+    }
+    float fresh=added.x+added.y;
+    m.xy+=added;
+    m.w+=fresh+spin*.6;
+    m.z=lerp(m.z,(43.+52.*saturate(spin/max(fresh,.001)))*Drift.z,1.-exp(-1.37*fresh));
+    m.z=clamp(m.z,-95.,180.);
+    float2 edge=(WakeBounds.xy-abs(p.xy))/48.;
+    float fade=smoothstep(0.,1.,min(min(edge.x,edge.y),(WakeBounds.z-p.z)/28.));
+    m.xyw=clamp(m.xyw*fade,0.,6.);
+    return m.x+m.y>.00066?m:0.;
+#endif
+}
+
+[numthreads(8,4,4)]
+void WakeCS(uint3 id:SV_DispatchThreadID,uint3 brick:SV_GroupID,uint lane:SV_GroupIndex)
+{
+    if(lane==0) { Occupied=0u; Written=0u; }
+    GroupMemoryBarrierWithGroupSync();
+    const int3 width=int3(8,4,4);
+    float3 spacing=BrickSpan();
+    float3 origin=float3(-WakeBounds.xy,0.);
+    if(lane<27u)
+    {
+        int3 n=int3(lane%3u,(lane/3u)%3u,lane/9u)-1;
+        int3 at=clamp(int3(brick)+n,0,(WakeSize>>int3(3,2,2))-1);
+        if(Bricks.Load(int4(at,0))!=0u) InterlockedOr(Occupied,1u);
+    }
+    if(lane>=32u && lane<32u+uint(SourceCount))
+    {
+        int i=int(lane)-32;
+        float3 lo=origin+float3(brick)*float3(width)*spacing;
+        float3 hi=lo+float3(width)*spacing;
+        float3 d=Plume[i].xyz-clamp(Plume[i].xyz,lo,hi);
+        if(dot(d,d)<=2.25*Plume[i].w*Plume[i].w) InterlockedOr(Occupied,1u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float4 result=0.;
+    [branch] if(Occupied!=0u)
+    {
+        float3 p=origin+(float3(id)+.5)*spacing;
+        result=TraceVolume(int3(id),p,(float3(id)+.5)/float3(WakeSize));
+    }
+    NextWake[id]=result;
+#if WAKE_PASS!=1
+    if(result.x+result.y>0.) InterlockedOr(Written,1u);
+    GroupMemoryBarrierWithGroupSync();
+    if(lane==0) NextBricks[brick]=Written;
+#endif
+}

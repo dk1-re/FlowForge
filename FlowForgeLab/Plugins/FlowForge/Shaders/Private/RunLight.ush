@@ -1,0 +1,211 @@
+// A single integration through both media. Use the same scene depth, shadow
+// atlas, sun transmission and lamp lists as the rest of the gallery. Each
+// interval is composited once, even when the two tracers overlap.
+Texture3D<float4> WakeVolume;
+float3 WakeBounds;
+float4 WakeProfile; // emissive gain, extinction scale, breakup, shaft intensity
+float3 ColdWake;
+float3 WarmWake;
+
+float4 CloudNoise(float3 pos,float clock)
+{
+    float2 q=(pos.xy+pos.z*float2(.44,-.32)-clock*float2(9.,5.))*.00176;
+    return WispTile.SampleLevel(NoiseWrap,q,0);
+}
+
+// A broken low bank keeps the 1.6 height profile and the projected fluid's
+// negative-density footprints. The thin suspended layer is for shaft scatter.
+float2 AmbientBank(float3 pos,float h,float4 n,float clock)
+{
+    float upper=1.-smoothstep(.81,1.,h);
+    float g=lerp(n.x,n.y,saturate(h*2.16))+.21*(n.z-.5);
+    float suspension=(.03+.054*smoothstep(.25,.67,g))*upper;
+    float2 bank=float2(suspension,0.);
+    [branch] if(h<.49)
+    {
+        // Short, horizontally elongated folds cross the older projected bank.
+        // The second slice has a different orientation and drifts more slowly.
+        float2 v=float2(.72*pos.x+.41*pos.y+.66*pos.z,.28*pos.x-.38*pos.y+1.76*pos.z);
+        float4 m=WispTile.SampleLevel(NoiseWrap,v*.00394+.082*(n.zw-.5)-clock*float2(.043,.012),0);
+        float layer=g+.5*(m.y-.5)+.18*(m.z-.5);
+        float shaped=smoothstep(.274,.697,layer);
+        float top=.155+.182*shaped+.128*(n.w-.5)+.081*(m.x-.5);
+        float fill=1.-smoothstep(.46*top,1.31*top,h);
+        float fold=1.-smoothstep(.012,.164,abs(layer-.472+.34*(m.w-.5)));
+        float mid=1.-smoothstep(.3,.49,h);
+        bank.y=Flags.z*mid*(.75*fold+.51*shaped)*smoothstep(.015,.105,h);
+        float cloud=(.064+shaped*2.26+1.28*fold)*fill*mid;
+        float low=lerp(1.-smoothstep(.114,.35,h),cloud,Flags.z);
+        bank.x+=1.57*Profile(h)*low;
+    }
+    return bank;
+}
+
+float4 PlumeSample(float3 pos,float4 n,float clock)
+{
+    if(any(abs(pos.xy)>WakeBounds.xy) || pos.z>=WakeBounds.z || WakeProfile.y<=0.) return 0.;
+    // The envelope, hue and heat come from advection. Distort the coordinates
+    // with oblique slices through the periodic tile before carving ridges.
+    // World anchoring avoids screen-space noise sliding through a moving shot.
+    float2 q=float2(pos.x-.79*pos.z,pos.y+.78*pos.z);
+    float4 f=WispTile.SampleLevel(NoiseWrap,q*.00392+float2(-.044,.085)*clock+.088*(n.zw-.5),0);
+    float3 warp=(n.zwx-.5)*float3(36.,29.,27.)+(f.ywx-.5)*float3(19.,24.,18.);
+    float3 w=pos+warp*WakeProfile.z;
+    float3 at=float3(.5+.5*w.xy/WakeBounds.xy,w.z/WakeBounds.z);
+    float4 cell=WakeVolume.SampleLevel(LinearClamp,at,0);
+    [branch] if(cell.x+cell.y>.0009 && WakeProfile.z>.0001)
+    {
+        float2 yz=float2(w.y+.42*w.x,w.z-.27*w.x);
+        float4 g=WispTile.SampleLevel(NoiseWrap,yz*.00587+.064*(f.zw-.5)+float2(-.044,-.18)*clock,0);
+        float curl=(f.x-.48)+.31*(f.w-.5)+.48*(g.x-.5)+.21*(g.y-.5);
+        float fold=1.-smoothstep(.021,.147,abs(curl));
+        float sheet=smoothstep(-.045,.12,curl);
+        float gain=(.026+.54*sheet+2.32*fold)*(.28+1.16*smoothstep(.225,.754,g.z));
+        float border=(.047+.11*(1.-fold))*(1.-sheet);
+        float amount=cell.x+cell.y;
+        float coverage=smoothstep(.008,.174,amount-border);
+        float mask=lerp(1.,gain*(.15+.85*coverage),min(1.,WakeProfile.z));
+        cell.xyw*=mask;
+        cell.w*=.58+.69*fold;
+    }
+    return cell;
+}
+
+float3 DyeLight(float4 tracer,float3 illum)
+{
+    float amount=max(.0001,tracer.x+tracer.y);
+    float heat=saturate(tracer.w/amount);
+    float hot=saturate(heat*.68+.32*smoothstep(.18,2.64,amount));
+    // Bright filaments cool to cobalt and raspberry as the footprints age.
+    float3 cool=lerp(ColdWake*float3(.85,.28,.83),ColdWake,hot);
+    float3 warm=lerp(WarmWake*float3(.82,.09,.58)+float3(0.,.003,.24),WarmWake,hot);
+    float crest=heat*heat*smoothstep(.92,3.62,amount);
+    cool+=float3(.112,1.17,.26)*crest;
+    warm+=float3(.43,.674,.051)*crest;
+    float3 dye=(tracer.x*cool+tracer.y*warm)/amount;
+    float3 lit=illum/(1.+.24*illum);
+    float excitation=WakeProfile.x*(.82+.54*hot+.18*saturate(tracer.z*.017));
+    if(MistDebug==4 || MistDebug==5) excitation=0.;
+    return dye*(excitation+.21*lit)+.034*lit;
+}
+
+[numthreads(8,8,1)]
+void OpticsCS(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy)+JobStart;
+    if(any(p>=JobEnd)) return;
+    int2 screen=min(int2((p+.5)*ViewSize/LowSize),ViewSize-1);
+    float3 ray;
+    float d=DepthRay(screen,ray);
+    float2 bounds=Slab(ray,d);
+    float len=bounds.y-bounds.x;
+    if(len<=.001 || any(screen<CropStart) || any(screen>=CropEnd))
+    {
+        OutLight[p]=float4(0.,0.,0.,1.);
+        OutData[p]=float4(d,0.,0.,0.);
+        return;
+    }
+
+#if FLOW_BEAMS>=2
+    uint candidates=MistMask;
+#if FLOW_BEAMS==3
+    int2 cellLamp=int2(uint2(screen)/uint(MistGrid.x));
+    candidates=MistTiles[cellLamp.y*MistGrid.y+cellLamp.x].x>>16;
+#endif
+#endif
+    float j=.5;
+    if(Temporal.w>.5 && BlueNoise.Dimensions.x>1)
+        j=lerp(.5,BlueNoiseScalar(p,FrameIndex),.27);
+
+    // A common sequence of distances on adjacent rays. Do not stretch the
+    // sampling grid with the depth of each point on the floor. Only the final
+    // interval is shortened at a foreground surface. Grow intervals smoothly
+    // beyond the principal action, keeping their true lengths in transmittance.
+    // Above the live presets the reference path oversamples the narrow
+    // folds. The angular noise and the tracer velocities stay identical.
+    float budget=max(2.,float(MarchCount));
+    float stride=550./(budget+max(0.,budget-68.)*2.34);
+    float edge=0.;
+    float3 sum=0.;
+    float tr=1.,moment=0.;
+    float2 advect=0.;
+    float phase=Phase(dot(ray,ToSun.xyz));
+    float clock=Flags.w*Flags.y;
+    float2 rim=max(float2(1.,1.),.085*Domain.xy);
+    [loop] for(int i=0;i<5*MarchCount+6 && edge<len;++i)
+    {
+        float ds=min(len-edge,stride*(1.+max(0.,edge-645.)*.00394));
+        float t=bounds.x+edge+ds*j;
+        edge+=ds;
+        float3 pos=Eye.xyz+ray*t;
+        float2 uv=FieldUV(pos.xy);
+        float h=saturate(pos.z/Domain.z);
+        float4 carrier=Mist.SampleLevel(LinearClamp,uv,0);
+        float2 border=saturate((Domain.xy-abs(pos.xy))/rim);
+        float4 n=CloudNoise(pos,clock);
+        float2 skyFold=AmbientBank(pos,h,n,clock);
+        float bank=skyFold.x*min(border.x,border.y);
+        float4 plume=PlumeSample(pos,n,clock);
+        // The eye can dip into the bank at lower dolly angles. Fade just
+        // the near air without thinning the plumes or distant pools.
+        bank*=smoothstep(49.,286.,t);
+        float air=Domain.w*carrier.a*bank;
+        float dye=.0156*WakeProfile.y*(plume.x+plume.y);
+        float sigma=air+dye;
+        if(sigma<.00000025) continue;
+        float sun=EvaluateSun(pos,uv)*MistKey(pos);
+#if FLOW_BEAMS==5
+        sun*=MistIrradiance.SampleLevel(LinearClamp,float3(uv,sqrt(h)),0).a;
+#endif
+        float3 light=Options.x>.5?SkyEnergy.rgb+SunEnergy.rgb*(sun*phase):float3(.65,.72,.80);
+#if FLOW_BEAMS>=2
+        float3 lamp=FFVolumeLight(pos,ray,candidates);
+        // The lens may pass just below a pendant. Suppress the hot
+        // near cone while retaining the shaft in the background.
+        float farCone=smoothstep(178.,499.,t);
+        lamp*=WakeProfile.w*lerp(.87,3.35,smoothstep(.12,.71,h))*(.42+.58*farCone);
+        lamp/=1.+.027*max(lamp.r,max(lamp.g,lamp.b));
+        light=(MistDebug==4 || MistDebug==5)?lamp:light+lamp;
+#endif
+        float3 airLight=light;
+        if(Options.x>.5 && MistDebug!=4 && MistDebug!=5)
+        {
+            // Cool sky bounce increases at the broken upper edge of a bank.
+            airLight+=SkyEnergy.rgb*float3(2.86,1.94,1.02)*skyFold.y;
+        }
+        float3 source=carrier.rgb*(Domain.w*bank)*airLight;
+        [branch] if(dye>.0000001) source+=dye*DyeLight(plume,light);
+        float trans=exp2(-1.442695*sigma*ds);
+        float w=tr*(1.-trans);
+        sum+=source*(w/sigma);
+        if(Temporal.x>.5)
+        {
+            moment+=t*w;
+            advect+=w*Motion.SampleLevel(LinearClamp,uv,0);
+        }
+        tr*=trans;
+        if(tr<.003) break;
+    }
+    // A broad, low-intensity footprint of the *same* advected pigment
+    // on the gallery floor. It is attenuated by the whole camera ray.
+    float3 surface=Eye.xyz+ray*d;
+    [branch] if(abs(surface.z)<.32 && all(abs(surface.xy)<WakeBounds.xy)
+        && WakeProfile.y>0. && WakeProfile.x>0. && MistDebug!=4 && MistDebug!=5)
+    {
+        float2 floorUV=.5+.5*surface.xy/WakeBounds.xy;
+        float2 spread=float2(17.,13.)/WakeBounds.xy*.5;
+        float mid=24./WakeBounds.z;
+        float2 pool=WakeVolume.SampleLevel(LinearClamp,float3(floorUV,11./WakeBounds.z),0).xy;
+        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV+spread,mid),0).xy;
+        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV-spread,mid),0).xy;
+        spread.x=-spread.x;
+        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV+spread,mid),0).xy;
+        pool+=WakeVolume.SampleLevel(LinearClamp,float3(floorUV-spread,mid),0).xy;
+        pool=1.-exp2(-.24*WakeProfile.y*pool);
+        sum+=tr*.19*WakeProfile.x*(pool.x*ColdWake+pool.y*WarmWake);
+    }
+    float mass=max(.00001,1.-tr);
+    if(DebugView==6) { sum=tr.xxx; tr=.025; }
+    OutLight[p]=float4(max(0.,sum),tr);
+    OutData[p]=float4(d,moment/mass,advect/mass);
+}

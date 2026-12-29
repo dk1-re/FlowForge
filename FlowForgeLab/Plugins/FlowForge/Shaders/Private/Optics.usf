@@ -1,0 +1,622 @@
+// A finite horizontal slab, a 2D optical-density field and a continuous vertical profile.
+// RGB is unexposed in-scattering, alpha transmittance. Exposure is applied once in MergePS.
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+#if FLOW_LIGHT == 1 || (FLOW_LIGHT >= 4 && FLOW_LIGHT <= 8) || FLOW_LIGHT == 10
+#include "/Engine/Private/BlueNoise.ush"
+#endif
+
+#include "/Plugin/FlowForge/Public/FlowLantern.ush"
+Texture2D MistAtlas;
+Texture2D MistTable;
+Texture3D<float4> MistIrradiance;
+uint MistMask;
+StructuredBuffer<uint2> MistTiles;
+int2 MistGrid;
+int MistDebug;
+float4x4 FieldToWorld;
+float3 RailAnchor;
+float3 RailSun;
+float3 RailTile;
+
+float MistKey(float3 pos)
+{
+#if defined(FLOW_BEAMS) && FLOW_BEAMS && FLOW_BEAMS != 5
+    [branch] if(RailTile.x>.5)
+        return FFRailSun(MistAtlas,mul(float4(pos,1.),FieldToWorld).xyz,RailSun,RailAnchor,RailTile);
+#endif
+    return 1.;
+}
+
+int2 ViewMin;
+int2 ViewSize;
+int2 LowSize;
+int2 FieldSize;
+int2 CropStart;
+int2 CropEnd;
+int2 JobStart;
+int2 JobEnd;
+Texture2D<float> Blocks;
+float4x4 ClipToLocal;
+float4x4 LocalToHistory;
+float4 Domain;      // XY half bounds, height, extinction per cm
+float4 Eye;         // local eye, vertical optical gradient
+float4 OldEye;      // previous local eye, simulation time delta
+float4 ToSun;       // incoming direction and HG anisotropy
+float4 SunEnergy;   // directional term and camera pre-exposure
+float4 SkyEnergy;
+float4 Options;     // lighting, cast shadows, self extinction, cached
+float4 Temporal;    // method, history weight, change in light, jitter
+float4 Flags;       // downsample, simulation time
+int DebugView;
+int MarchCount;
+int LightCount;
+int FrameIndex;
+Texture2D<float> SceneZ;
+Texture2D<float4> Mist;
+Texture2D<float4> WispTile;
+Texture2D<float> PressureValues;
+SamplerState NoiseWrap;
+Texture2D<float> Obstacles;
+Texture2D<float2> Motion;
+Texture2D<float4> Visibility;
+Texture2D<float4> NowLight;
+Texture2D<float4> NowData;
+Texture2D<float4> OldLight;
+Texture2D<float4> OldData;
+SamplerState LinearClamp;
+#if FLOW_LIGHT != 3
+RWTexture2D<float4> OutLight;
+RWTexture2D<float4> OutData;
+#endif
+
+float2 FieldUV(float2 cm) { return .5+cm*(.5/Domain.xy); }
+float3 SafeInv(float3 v) { return (step(0,v)*2-1)/max(abs(v),1.e-6); }
+
+float2 Slab(float3 ray,float distanceCM)
+{
+    float3 a=(float3(-Domain.xy,0)-Eye.xyz)*SafeInv(ray);
+    float3 b=(Domain.xyz-Eye.xyz)*SafeInv(ray);
+    float3 lo=min(a,b), hi=max(a,b);
+    return float2(max(0.,max(lo.x,max(lo.y,lo.z))),min(distanceCM,min(hi.x,min(hi.y,hi.z))));
+}
+
+float DepthRay(int2 pixel, out float3 ray)
+{
+    float2 uv=(pixel+.5)/ViewSize;
+    float z=SceneZ.Load(int3(pixel+ViewMin,0));
+    float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),z,1),ClipToLocal);
+    float3 diff=p.xyz-Eye.xyz*p.w;
+    float d=max(.00001,length(diff));
+    ray=diff/d;
+    // A half float stores the depth guide; clamp sky distances instead of writing infinity.
+    return min(63000.,d/max(p.w,1.e-7));
+}
+
+float Profile(float h)
+{
+    return exp2(-1.442695*Eye.w*max(0.,h))*(1.-smoothstep(.48,1.,h));
+}
+
+float4 HeightProfile(float4 h)
+{
+    return exp2(-1.442695*Eye.w*max(0.,h))*(1.-smoothstep(.48,1.,h));
+}
+
+float4 TraceSun(float2 xy,float4 z)
+{
+    if (ToSun.z<=0.) return 0;
+    float3 inv=SafeInv(ToSun.xyz);
+    float2 endXY=(lerp(-Domain.xy,Domain.xy,step(0,ToSun.xy))-xy)*inv.xy;
+    float travel=max(.01,min(1900.,min(endXY.x,endXY.y)));
+    if (Options.y<.5) travel=min(travel,Domain.z/max(.005,ToSun.z));
+    float ds=travel/(float)LightCount;
+    float2 uv=FieldUV(xy);
+    float2 duv=.5*ToSun.xy*ds/Domain.xy;
+    float4 tau=0;
+    float4 visibility=1;
+    // All four receiver heights share a single XY trace at each step.
+    [loop] for (int i=0;i<LightCount;i++)
+    {
+        float2 at=uv+duv*(i+.52);
+        float4 height=z+ToSun.z*(ds*(i+.52));
+        int2 cell=clamp(int2(at*FieldSize),0,FieldSize-1);
+        if (Options.y>.5)
+        {
+            float top=Obstacles.Load(int3(cell,0));
+            visibility*=step(top,height);
+        }
+        if (Options.z>0 && height.x<Domain.z)
+            tau+=Mist.SampleLevel(LinearClamp,at,0).a*HeightProfile(height/Domain.z);
+    }
+    return visibility*exp2(-1.442695*tau*(Domain.w*Options.z*ds));
+}
+
+float EvaluateSun(float3 pos,float2 uv)
+{
+    if (Options.x<.5) return 1;
+    if (ToSun.z<=0.) return 0;
+    if (Options.w>.5)
+    {
+        float4 v=Visibility.SampleLevel(LinearClamp,uv,0);
+        float h=pos.z/Domain.z;
+        // Nonuniform receiver heights, with two near the floor where most mass lives.
+        float3 f=saturate((h-float3(.035,.185,.435))/float3(.15,.25,.36));
+        return v.x+dot(v.yzw-v.xyz,f);
+    }
+    if(Options.y<.5 && Options.z<=0) return 1;
+    return TraceSun(pos.xy,pos.zzzz).x;
+}
+
+float Phase(float cosineTheta)
+{
+    float g=ToSun.w;
+    float a=max(.015,1+g*g-2*g*cosineTheta);
+    // Henyey-Greenstein relative to an isotropic phase term. The factor 1/(4 pi)
+    // is folded into the artist's radiometric light scale.
+    return (1-g*g)*rsqrt(a)/a;
+}
+
+#if defined(FLOW_BEAMS) && FLOW_BEAMS >= 2
+float3 FFVolumeLight(float3 pos,float3 ray,uint mask)
+{
+    #if FLOW_BEAMS >= 4
+    return MistIrradiance.SampleLevel(LinearClamp,float3(FieldUV(pos.xy),sqrt(saturate(pos.z/Domain.z))),0).rgb;
+#else
+    float3 p=mul(float4(pos,1.),FieldToWorld).xyz;
+    float3 view=mul(float4(ray,0.),FieldToWorld).xyz;
+    float3 accum=0.;
+    [loop] while(mask!=0u)
+    {
+        FFHit hit=FFQuery(MistTable,MistAtlas,FFPopLamp(mask),p,float3(0.,0.,0.),1.);
+        [branch] if(hit.weight>0.)
+            accum+=hit.incoming*(Phase(dot(view,hit.L))*(MistDebug==5?1.:hit.vis));
+    }
+    return accum;
+#endif
+}
+#endif
+
+#if FLOW_LIGHT == 10
+#include "/Plugin/FlowForge/Private/RunLight.ush"
+#elif FLOW_LIGHT == 9
+RWTexture2D<float> BlockOutput;
+groupshared uint Hit;
+[numthreads(8,8,1)]
+void BlocksCS(uint3 block:SV_GroupID,uint lane:SV_GroupIndex)
+{
+    // A bilinear footprint at the edge of a tile reaches one cell outside.
+    // Profile <= 1 and the strongest noise weights are at most 2.205.
+    // 0.00004 * 2.205 < the 0.0001 contribution cutoff.
+    if(lane==0) Hit=0;
+    GroupMemoryBarrierWithGroupSync();
+    int2 corner=int2(block.xy)*8-1;
+    float maximum=0;
+    [loop] for(uint i=lane;i<100;i+=64)
+    {
+        int2 p=corner+int2(i%10,i/10);
+        maximum=max(maximum,Mist.Load(int3(clamp(p,0,FieldSize-1),0)).a);
+    }
+    if(maximum>.00004) InterlockedOr(Hit,1u);
+    GroupMemoryBarrierWithGroupSync();
+    if(lane==0) BlockOutput[block.xy]=float(Hit);
+}
+#elif FLOW_LIGHT == 0
+[numthreads(8,8,1)]
+void OpticsCS(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=id.xy;
+    if(any(p>=FieldSize)) return;
+    float2 xy=((p+.5)/FieldSize*2-1)*Domain.xy;
+    OutLight[p]=TraceSun(xy,Domain.z*float4(.035,.185,.435,.795));
+}
+#elif FLOW_LIGHT == 1 || (FLOW_LIGHT >= 4 && FLOW_LIGHT <= 8)
+[numthreads(8,8,1)]
+void OpticsCS(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy)+JobStart;
+    if(any(p>=JobEnd)) return;
+    int2 screen=min(int2((p+.5)*ViewSize/LowSize),ViewSize-1);
+    if(any(screen<CropStart) || any(screen>=CropEnd))
+    {
+        OutLight[p]=float4(0,0,0,1);
+        OutData[p]=0;
+        return;
+    }
+#if defined(FLOW_BEAMS) && FLOW_BEAMS >= 2
+    uint candidates=MistMask;
+#if FLOW_BEAMS == 3
+    int2 cellLamp=screen/MistGrid.x;
+    candidates=MistTiles[cellLamp.y*MistGrid.y+cellLamp.x].x>>16;
+#endif
+#endif
+    float3 ray;
+    float d=DepthRay(screen,ray);
+    float2 interval=Slab(ray,d);
+    float len=interval.y-interval.x;
+    if(len<=.001)
+    {
+        OutLight[p]=float4(0,0,0,1);
+        OutData[p]=float4(d,0,0,0);
+        return;
+    }
+#if FLOW_LIGHT == 6 || FLOW_LIGHT == 7
+    float2 at0=FieldUV(Eye.xy+ray.xy*interval.x);
+    float2 at1=FieldUV(Eye.xy+ray.xy*interval.y);
+    int2 first=clamp(int2(min(at0,at1)*FieldSize),0,FieldSize-1)/8;
+    int2 last=clamp(int2(max(at0,at1)*FieldSize),0,FieldSize-1)/8;
+    bool covered=true;
+    // The whole projected segment lies in the rectangle between its endpoints.
+    // Only four reads for short segments, no skipping for a longer ray.
+    if(all(last-first<=1))
+    {
+        covered=Blocks.Load(int3(first,0))>0 || Blocks.Load(int3(last,0))>0 ||
+            Blocks.Load(int3(first.x,last.y,0))>0 || Blocks.Load(int3(last.x,first.y,0))>0;
+    }
+    if(!covered)
+    {
+        OutLight[p]=float4(0,0,0,1);
+        OutData[p]=float4(d,0,0,0);
+#if FLOW_LIGHT == 7
+        OutData[p]=float4(d,0,-1,0);
+#endif
+        return;
+    }
+#endif
+    float ds=len/(float)MarchCount;
+    float j=.5;
+    if (Temporal.w>.5)
+    {
+        j=BlueNoise.Dimensions.x>1 ? BlueNoiseScalar(p,FrameIndex) :
+            frac(52.982*(frac(dot(p,float2(.06711056,.00583715))+.01331*FrameIndex)));
+    }
+
+    float3 sum=0;
+    float tr=1;
+    float phase=Phase(dot(ray,ToSun.xyz));
+    float distMoment=0;
+    float2 advect=0;
+    float total=0, shadow=0;
+    float2 rimExtent=max(float2(1,1),Domain.xy*.085);
+#if FLOW_LIGHT >= 4
+    // A specialized path for a cached key, spatial-only output. The same ray
+    // locations, shadow layers, phase, detail and exponential attenuation are used.
+    float nSteps=0,nHeavy=0,nContrib=0;
+    float3 beam=SunEnergy.rgb*phase;
+    float coefficient=-1.442695*Domain.w*ds;
+    float scroll=Flags.w*Flags.y;
+#if FLOW_LIGHT == 5 || FLOW_LIGHT == 8
+    [unroll] for(int i=0;i<16;++i)
+#else
+    [loop] for(int i=0;i<MarchCount;++i)
+#endif
+    {
+        float t=interval.x+(i+j)*ds;
+        float3 pos=Eye.xyz+ray*t;
+        float2 uv=FieldUV(pos.xy);
+        float4 m=Mist.SampleLevel(LinearClamp,uv,0);
+        nSteps+=1;
+#if FLOW_LIGHT != 8
+        if(m.a<=.00004) continue;
+#endif
+        nHeavy+=1;
+        float2 border=saturate((Domain.xy-abs(pos.xy))/rimExtent);
+        float h=pos.z/Domain.z;
+        float weight=Profile(h);
+        float2 coord=(pos.xy+pos.z*float2(.48,-.17)-scroll*float2(12,5))*.00182;
+        float4 n=WispTile.SampleLevel(NoiseWrap,coord,0);
+        float shaped=smoothstep(.23,.71,lerp(n.x,n.y,saturate(h*1.85))+.14*(n.z-.5));
+        float localHeight=saturate(.43+.78*shaped+.23*(n.w-.5));
+        float wisps=Profile(h/max(.3,localHeight))*(.085+shaped*2.12);
+        weight=lerp(weight,wisps,Flags.z);
+        float a=m.a*weight*min(border.x,border.y);
+#if FLOW_LIGHT != 8
+        if(a>.0001)
+#endif
+        {
+            float4 s=Visibility.SampleLevel(LinearClamp,uv,0);
+            float3 f=saturate((h-float3(.035,.185,.435))/float3(.15,.25,.36));
+            float sun=(s.x+dot(s.yzw-s.xyz,f))*MistKey(pos);
+#if defined(FLOW_BEAMS) && FLOW_BEAMS==5
+            sun*=MistIrradiance.SampleLevel(LinearClamp,float3(uv,sqrt(saturate(h))),0).a;
+#endif
+            float stepTr=exp2(coefficient*a);
+#if FLOW_LIGHT == 8
+            stepTr=(a>.0001 && tr>=.008) ? stepTr : 1.;
+#endif
+            float w=(1.-stepTr)*tr;
+            float3 illum=SkyEnergy.rgb+beam*sun;
+#if defined(FLOW_BEAMS) && FLOW_BEAMS >= 2
+            float3 spot=FFVolumeLight(pos,ray,candidates);
+            illum=(MistDebug==4 || MistDebug==5) ? spot : illum+spot;
+#endif
+            sum+=m.rgb*(illum*(w/max(.0001,m.a)));
+            tr*=stepTr;
+            nContrib+=1;
+        }
+#if FLOW_LIGHT != 8
+        if(tr<.008) break;
+#endif
+    }
+    OutLight[p]=float4(max(0,sum),tr);
+#if FLOW_LIGHT == 7
+    OutData[p]=float4(d,nSteps,nHeavy,nContrib);
+#else
+    OutData[p]=float4(d,0,0,0);
+#endif
+#else
+    [loop] for(int i=0;i<MarchCount;i++)
+    {
+        float t=interval.x+(i+j)*ds;
+        float3 pos=Eye.xyz+ray*t;
+        float2 uv=FieldUV(pos.xy);
+        float4 m=Mist.SampleLevel(LinearClamp,uv,0);
+        float2 border=saturate((Domain.xy-abs(pos.xy))/rimExtent);
+        float h=pos.z/Domain.z;
+        float weight=Profile(h);
+        if(Flags.z>0)
+        {
+            // Optical breakup follows the world. Height bends the wisps, independent of camera motion.
+            float2 coord=(pos.xy+pos.z*float2(.48,-.17)-Flags.w*Flags.y*float2(12,5))*.00182;
+            float4 n=WispTile.SampleLevel(NoiseWrap,coord,0);
+            float warp=lerp(n.x,n.y,saturate(h*1.85));
+            float shaped=smoothstep(.23,.71,warp+.14*(n.z-.5));
+            float localHeight=saturate(.43+.78*shaped+.23*(n.w-.5));
+            float wisps=Profile(h/max(.3,localHeight))*(.085+shaped*2.12);
+            weight=lerp(weight,wisps,Flags.z);
+        }
+        float a=m.a*weight*min(border.x,border.y);
+        if (a>.0001)
+        {
+            float3 tint=m.rgb/max(.0001,m.a);
+            float sun=EvaluateSun(pos,uv)*MistKey(pos);
+#if defined(FLOW_BEAMS) && FLOW_BEAMS==5
+            sun*=MistIrradiance.SampleLevel(LinearClamp,float3(uv,sqrt(saturate(h))),0).a;
+#endif
+            float3 light=Options.x>.5 ? SkyEnergy.rgb+SunEnergy.rgb*(sun*phase) : float3(.65,.72,.8);
+#if defined(FLOW_BEAMS) && FLOW_BEAMS >= 2
+            float3 spot=FFVolumeLight(pos,ray,candidates);
+            light=(MistDebug==4 || MistDebug==5) ? spot : light+spot;
+#endif
+            float extinction=a*Domain.w;
+            float stepTr=exp2(-1.442695*extinction*ds);
+            float w=(1.-stepTr)*tr;
+            sum+=tint*light*w;
+            shadow+=w*sun;
+            total+=w;
+            distMoment+=w*t;
+            // Use the fluid's own velocity. Opaque surface motion alone would drag foreground fog.
+            if (Temporal.x>.5 || DebugView==2)
+                advect+=w*Motion.SampleLevel(LinearClamp,uv,0);
+            tr*=stepTr;
+        }
+        if(tr<.008) break;
+    }
+    float mid=total>1.e-5 ? distMoment/total : (interval.x+interval.y)*.5;
+    float2 vel=advect/max(.00001,total);
+    float vis=shadow/max(.00001,total);
+    float3 probe=Eye.xyz+ray*mid;
+    float2 at=FieldUV(probe.xy);
+    if(DebugView==1)
+    {
+        float density=Mist.SampleLevel(LinearClamp,at,0).a;
+        sum=lerp(float3(.006,.018,.045),float3(.22,.82,1),saturate(density*.7))+max(0,density-1.4)*float3(.8,.23,.05);
+        tr=.11;
+    }
+    if(DebugView==2)
+    {
+        sum=float3(.5+.5*vel.xy/260.,.68)*(.08+saturate(length(vel)*.0065));
+        tr=.16;
+    }
+    if(DebugView==3 || DebugView==9)
+    {
+        float tFloor=clamp(-Eye.z*SafeInv(ray).z,interval.x,interval.y);
+        float2 sampleUV=FieldUV((Eye.xyz+ray*tFloor).xy);
+        int2 cell=clamp(int2(sampleUV*FieldSize),0,FieldSize-1);
+        float top=Obstacles.Load(int3(cell,0));
+        sum=top>0 ? float3(1,.27,.052) : float3(.012,.096,.158);
+        if(DebugView==9) sum+=float3(.07,.32,.54)*Mist.SampleLevel(LinearClamp,sampleUV,0).a;
+        tr=.15;
+    }
+    if(DebugView==4) { sum=sum/max(.018,total); tr=.06; }
+    if(DebugView==5) { sum=lerp(float3(.007,.018,.04),float3(1,.69,.32),vis); tr=.07; }
+    if(DebugView==6) { sum=tr.xxx; tr=.025; }
+    OutLight[p]=float4(max(0,sum),tr);
+    OutData[p]=float4(d,mid,vel);
+#endif
+}
+#elif FLOW_LIGHT == 2
+[numthreads(8,8,1)]
+void OpticsCS(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=id.xy;
+    if(any(p>=LowSize)) return;
+    float4 value=NowLight.Load(int3(p,0));
+    float4 guide=NowData.Load(int3(p,0));
+    if (guide.y<=0)
+    {
+        OutLight[p]=value;
+        return;
+    }
+
+    int2 screen=min(int2((p+.5)*ViewSize/LowSize),ViewSize-1);
+    float3 ray;
+    float distanceCM=DepthRay(screen,ray);
+    float3 representative=Eye.xyz+ray*guide.y;
+    float3 oldPos=representative-float3(guide.zw,0)*OldEye.w;
+    float4 clip=mul(float4(oldPos,1),LocalToHistory);
+    float2 uv=clip.xy/max(.0001,clip.w)*float2(.5,-.5)+.5;
+    bool valid=clip.w>.001 && all(uv>=0) && all(uv<=1);
+    float4 history=OldLight.SampleLevel(LinearClamp,uv,0);
+    int2 oldPixel=clamp(int2(uv*LowSize),0,LowSize-1);
+    float4 prior=OldData.Load(int3(oldPixel,0));
+    float confidence=valid ? 1 : 0;
+
+    if(Temporal.x>=1.5)
+    {
+        float expected=length(oldPos-OldEye.xyz);
+        // Only a depth discontinuity near the mist should veto foreground history.
+        float oldSurface=length(Eye.xyz+ray*distanceCM-OldEye.xyz);
+        float mismatch=abs(prior.x-oldSurface);
+        float allowance=max(16.,.045*oldSurface);
+        float depthWeight=1.-smoothstep(allowance,allowance*2.5,mismatch);
+        float range=abs(expected-prior.y);
+        float densityConfidence=1-smoothstep(.10,.38,abs(history.w-value.w));
+        confidence*=prior.y>0 && expected<prior.x+8 ? 1 : 0;
+        confidence*=depthWeight*(1.-smoothstep(46.,230.,range))*densityConfidence;
+    }
+    if(Temporal.x>=2.5)
+    {
+        float4 lo=value, hi=value;
+        [unroll] for(int j=-1;j<=1;j++)
+        [unroll] for(int i=-1;i<=1;i++)
+        {
+            float4 n=NowLight.Load(int3(clamp(p+int2(i,j),0,LowSize-1),0));
+            lo=min(lo,n);
+            hi=max(hi,n);
+        }
+        history=clamp(history,lo-.002,hi+.002);
+    }
+    if(Temporal.x>=3.5)
+    {
+        float displacement=length(uv*LowSize-(p+.5));
+        float flow=length(guide.zw-prior.zw);
+        float luminanceDelta=abs(dot(history.rgb-value.rgb,float3(.2126,.7152,.0722)));
+        confidence*=saturate(1-Temporal.z*2.0)*rcp(1.+.038*displacement+.006*flow+4.*luminanceDelta);
+    }
+    float weight=Temporal.y*confidence;
+    float4 filtered=lerp(value,history,weight);
+    if (DebugView==7) filtered=float4(max(0,history.rgb),.12);
+    if (DebugView==8) filtered=float4(lerp(float3(1,.13,.032),float3(.015,.55,.5),confidence),.07);
+    OutLight[p]=float4(max(0,filtered.rgb),saturate(filtered.w));
+}
+#else
+void MergePS(float4 pixelPosition:SV_POSITION,out float4 result:SV_Target0)
+{
+    int2 p=int2(pixelPosition.xy)-ViewMin;
+    if (DebugView>=10)
+    {
+        // Orthographic field probe. This path deliberately bypasses scene depth and reconstruction:
+        // it shows exactly the values in the registered field, oriented +Y upward.
+        float scale=min(ViewSize.x/(float)FieldSize.x,ViewSize.y/(float)FieldSize.y);
+        float2 uv=(p+.5-.5*ViewSize)/((float2)FieldSize*scale)+.5;
+        uv.y=1.-uv.y;
+        float3 c=float3(.003,.009,.018);
+        if(all(uv>=0) && all(uv<1))
+        {
+            int2 loc=clamp(int2(uv*FieldSize),0,FieldSize-1);
+            float4 dye=Mist.SampleLevel(LinearClamp,uv,0);
+            float2 v=Motion.SampleLevel(LinearClamp,uv,0);
+            float pressure=PressureValues.Load(int3(loc,0));
+            float z=Obstacles.Load(int3(loc,0));
+            if(DebugView==10)
+                c+=pow(max(dye.rgb,0),1.42)*.67;
+            if(DebugView==11)
+            {
+                float speed=length(v);
+                float angle=atan2(v.y,v.x+.0001);
+                float3 hue=.53+.47*cos(angle+float3(.04,2.08,4.19));
+                c+=hue*min(speed*.008,2.);
+            }
+            if(DebugView==12)
+            {
+                float m=log2(1.+abs(pressure))*.16;
+                c+=m*(pressure>0 ? float3(.94,.21,.04) : float3(.04,.52,.93));
+            }
+            if(DebugView==13)
+            {
+                float4 taps=Visibility.SampleLevel(LinearClamp,uv,0);
+                c+=dot(taps,float4(.46,.34,.15,.05))*float3(.94,.61,.3);
+            }
+            if(z>0)
+                c=lerp(float3(.036,.077,.131),float3(.081,.124,.17),saturate(z/550.));
+        }
+        result=float4(c*SunEnergy.w,0);
+        return;
+    }
+#if FLOW_PAIR
+    // Eye strictly inside the slab, 2:1 upsample. All rays start in
+    // participating space, the exit distance only matters near disocclusions.
+    float3 ray;
+    float d=DepthRay(p,ray);
+    int2 k=(p-1)>>1;
+    float2 f=.75-.5*float2(p&1);
+    float4 area=float4(1.-f.x,f.x,1.-f.x,f.x)*float4(1.-f.y,1.-f.y,f.y,f.y);
+    float2 center=(k+1.)/LowSize;
+    float4 z=NowData.GatherRed(LinearClamp,center).wzxy;
+    float4 e=abs(z-d);
+    float4 metric=e/max(2.,.018*d);
+    float4 sq=metric*metric;
+    float4 weight=area*rcp(1.+sq*sq);
+    float total=dot(weight,1.);
+    float4 q0=NowLight.Load(int3(clamp(k,0,LowSize-1),0));
+    float4 q1=NowLight.Load(int3(clamp(k+int2(1,0),0,LowSize-1),0));
+    float4 q2=NowLight.Load(int3(clamp(k+int2(0,1),0,LowSize-1),0));
+    float4 q3=NowLight.Load(int3(clamp(k+1,0,LowSize-1),0));
+    float4 value=(q0*weight.x+q1*weight.y+q2*weight.z+q3*weight.w)/max(total,.0001);
+    float nearest=min(min(e.x,e.y),min(e.z,e.w));
+    [branch] if(total<=.0001 || nearest>max(24.,.15*d))
+    {
+        if(total<=.0001) value=nearest==e.x?q0:nearest==e.y?q1:nearest==e.z?q2:q3;
+        if(nearest>max(24.,.15*d))
+        {
+            float2 seg=Slab(ray,d);
+            float cap=saturate((seg.y-seg.x)*Domain.w*1.45);
+            value=lerp(float4(0,0,0,1),value,min(1.,cap/max(1.-value.a,.00001)));
+        }
+    }
+    result=float4(value.rgb*SunEnergy.w,saturate(value.w));
+#else
+    float4 value;
+    if(Flags.x<=1.)
+    {
+        value=NowLight.Load(int3(p,0));
+    }
+    else
+    {
+        float3 ray;
+        float currentDepth=DepthRay(p,ray);
+        float2 segment=Slab(ray,currentDepth);
+        if(segment.y<=segment.x)
+        {
+            result=float4(0,0,0,1);
+            return;
+        }
+        float2 g=(p+.5)*LowSize/ViewSize-.5;
+        int2 base=int2(floor(g));
+        float2 f=frac(g);
+        float total=0;
+        float4 sum=0;
+        float nearest=1.e9;
+        float4 best=float4(0,0,0,1);
+        [unroll] for(int i=0;i<4;i++)
+        {
+            int2 d=int2(i&1,i>>1);
+            int2 cell=clamp(base+d,0,LowSize-1);
+            float2 w=lerp(1-f,f,(float2)d);
+            float4 guide=NowData.Load(int3(cell,0));
+            float4 tap=NowLight.Load(int3(cell,0));
+            float error=abs(guide.x-currentDepth);
+            float e=error/max(2.,.018*currentDepth);
+            float k=w.x*w.y*rcp(1.+e*e*e*e);
+            if(error<nearest)
+            {
+                best=tap;
+                nearest=error;
+            }
+            total+=k;
+            sum+=tap*k;
+        }
+        value=total>.0001 ? sum/total : best;
+        // At a newly visible silhouette all four guides can lie behind the foreground.
+        if(nearest>max(24.,.15*currentDepth) && DebugView==0)
+        {
+            float cap=saturate((segment.y-segment.x)*Domain.w*1.45);
+            float opacity=1.-value.a;
+            value=lerp(float4(0,0,0,1),value,min(1.,cap/max(opacity,.00001)));
+        }
+    }
+    result=float4(value.rgb*SunEnergy.w,saturate(value.w));
+#endif
+}
+#endif

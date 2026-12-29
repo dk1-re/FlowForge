@@ -1,0 +1,44 @@
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/FlowForge/Public/FlowLantern.ush"
+
+float4x4 FieldToWorld;
+float3 WorldEye;
+float PhaseG;
+float3 Span;
+int3 SizeXYZ;
+uint LightBits;
+int Diagnostic;
+Texture2D LightTable;
+Texture2D DepthTiles;
+float3 RailAnchor;
+float3 RailSun;
+float3 RailTile;
+RWTexture3D<float4> OutMedium;
+
+// A world-aligned cache rebuilt for each view. Only the light field is
+// filtered. Density, transmittance, silhouettes and ray endpoints remain live.
+// Quadratic height puts the finer layers near the floor.
+[numthreads(8,4,2)]
+void MediumCS(uint3 tid:SV_DispatchThreadID)
+{
+    if(any(tid>=uint3(SizeXYZ))) return;
+    float3 uvw=(tid+.5)/SizeXYZ;
+    float3 local=float3(uvw.xy*2.-1.,uvw.z*uvw.z)*Span;
+    float3 p=mul(float4(local,1.),FieldToWorld).xyz;
+    float3 view=p-WorldEye;
+    view*=rsqrt(max(.00001,dot(view,view)));
+    float3 sum=0.;
+    uint mask=LightBits;
+    [loop] while(mask!=0u)
+    {
+        FFHit hit=FFQuery(LightTable,DepthTiles,FFPopLamp(mask),p,float3(0.,0.,0.),1.);
+        [branch] if(hit.weight>0.)
+        {
+            float a=max(.015,1.+PhaseG*PhaseG-2.*PhaseG*dot(view,hit.L));
+            sum+=hit.incoming*((1.-PhaseG*PhaseG)*rsqrt(a)/a*(Diagnostic==5?1.:hit.vis));
+        }
+    }
+    float rail=FFRailSun(DepthTiles,p,RailSun,RailAnchor,RailTile);
+    OutMedium[tid]=float4(sum,rail);
+}

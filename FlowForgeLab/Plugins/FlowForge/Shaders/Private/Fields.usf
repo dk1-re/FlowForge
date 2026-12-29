@@ -1,0 +1,310 @@
+// FlowForge 1.6 | planar incompressible field in centimetres, seconds and inverse centimetres.
+// U(i,j) crosses the east face, V(i,j) crosses the north face. Scalar texels are cell centres.
+// The same face mask participates in divergence, the pressure matrix, and projection.
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+
+int2 Grid;
+float4 Cell;         // cm per cell, inverse grid
+float4 Region;       // XY half extents, slab height, fixed dt
+float4 Clock;        // time, velocity decay, density decay, turbulence
+float4 Current;      // steady wind.xy, recovery, initial mass
+float4 FogColor;
+int Count;
+float4 Brush[16];    // centre.xy, radius, seed
+float4 Kick[16];     // XY kick, spin, expansion (already integrated)
+float4 Pigment[16];  // albedo, density increment
+float4 Shape[48];    // centre, half sizes
+float4 Axis[48];     // cos, sin, height, cylinder flag
+Texture2D<float2> Faces;
+Texture2D<float4> Dye;
+Texture2D<float4> Predictor;
+Texture2D<float> Pressure;
+Texture2D<float> Divergence;
+Texture2D<float> Solid;
+SamplerState LinearClamp;
+RWTexture2D<float2> OutVelocity;
+RWTexture2D<float4> OutDye;
+RWTexture2D<float> OutScalar;
+RWTexture2D<float4> OutDiagnostic;
+
+float2 Location(int2 p) { return (float2(p)+.5)*Cell.xy-Region.xy; }
+float2 UV(int2 p) { return (float2(p)+.5)*Cell.zw; }
+int2 Bounded(int2 p) { return clamp(p,0,Grid-1); }
+bool Inside(int2 p) { return all(p>=0) && all(p<Grid); }
+bool Open(int2 p) { return Inside(p) && Solid.Load(int3(Bounded(p),0))<=0; }
+float2 Flux(int2 p) { return Inside(p) ? Faces.Load(int3(Bounded(p),0)) : 0; }
+float2 FaceMask(int2 p) { return float2(Open(p+int2(1,0))?1:0, Open(p+int2(0,1))?1:0); }
+
+float Hash(float2 p)
+{
+    float3 q=frac(p.xyx*float3(.1031,.103,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return frac((q.x+q.y)*q.z);
+}
+
+float Noise(float2 pos)
+{
+    float2 i=floor(pos), t=frac(pos);
+    t=t*t*(3-2*t);
+    return lerp(lerp(Hash(i),Hash(i+float2(1,0)),t.x),
+                lerp(Hash(i+float2(0,1)),Hash(i+1),t.x),t.y);
+}
+
+// Seamless domain-warped noise. The optical tile has no feedback into the simulated density.
+float Periodic(float2 uv,float cycle)
+{
+    float2 g=frac(uv)*cycle;
+    float2 p=floor(g), f=frac(g);
+    f=f*f*(3-2*f);
+    float2 b=(p+1)-cycle*step(cycle,p+1);
+    return lerp(lerp(Hash(p),Hash(float2(b.x,p.y)),f.x),
+                lerp(Hash(float2(p.x,b.y)),Hash(b),f.x),f.y);
+}
+
+float CurlAt(int2 p)
+{
+    float2 v=Flux(p);
+    return (v.y-Flux(p-int2(1,0)).y)/Cell.x-(v.x-Flux(p-int2(0,1)).x)/Cell.y;
+}
+
+float Initial(float2 pointCM)
+{
+    float2 p=pointCM*.004;
+    float2 warp=float2(Noise(p*1.35+41.),Noise(p*1.52-13.));
+    p+=1.48*(warp-.5);
+    float f=.52*Noise(p)+.28*Noise(p*2.45)+.14*Noise(p*5.15)+.06*Noise(p*11.);
+    return Current.w*(.045+1.75*smoothstep(.25,.72,f));
+}
+
+// Filter on the staggered lattice. Samples outside the domain cannot acquire normal velocity.
+float2 VelocityAt(float2 uv)
+{
+    return float2(Faces.SampleLevel(LinearClamp,uv-.5*float2(Cell.z,0),0).x,
+                  Faces.SampleLevel(LinearClamp,uv-.5*float2(0,Cell.w),0).y);
+}
+
+float2 Trace(int2 p, float direction)
+{
+    float2 uv=UV(p);
+    float2 v=VelocityAt(uv);
+    float2 scale=(direction*Region.w)*Cell.zw/Cell.xy;
+    float2 midpointUV=uv+.5*v*scale;
+    float2 d=VelocityAt(midpointUV)*scale;
+    // CFL safety bound. At most four cells, test twice per cell to avoid tunnelling through a thin wall.
+    float span=max(abs(d.x)*Grid.x,abs(d.y)*Grid.y);
+    d*=min(1.,4./max(.001,span));
+    int n=min(8,max(1,(int)ceil(span*2.)));
+    float2 found=uv;
+    [loop] for(int k=1;k<=n;k++)
+    {
+        float2 at=uv+d*((float)k/n);
+        int2 to=(int2)floor(at*Grid);
+        if(!Open(to)) break;
+        int2 prev=(int2)floor(found*Grid);
+        if(any(to!=prev) && (!Open(int2(prev.x,to.y)) || !Open(int2(to.x,prev.y)))) break;
+        found=at;
+    }
+    return found;
+}
+
+// Exclude solid taps from both interpolation and the MacCormack neighbourhood limiter.
+float4 ReadDye(float2 uv, bool reverse, out float4 lo, out float4 hi)
+{
+    float2 g=uv*Grid-.5;
+    // Exact rest state. Reciprocal-grid UV roundoff used to lose half a float ULP on every step.
+    float2 nearest=round(g);
+    g=lerp(g,nearest,1-step(.00013,abs(g-nearest)));
+    int2 base=(int2)floor(g);
+    float2 f=frac(g);
+    float4 sum=0;
+    float mass=0;
+    lo=65504;
+    hi=0;
+    [unroll] for(int i=0;i<4;i++)
+    {
+        int2 d=int2(i&1,i>>1), p=base+d;
+        float2 w=lerp(1-f,f,(float2)d);
+        if(Open(p))
+        {
+            float4 a;
+            #if FLOW_FIELD == 10
+                a=reverse ? Predictor.Load(int3(Bounded(p),0)) : Dye.Load(int3(Bounded(p),0));
+            #else
+                a=Dye.Load(int3(Bounded(p),0));
+            #endif
+            sum+=a*(w.x*w.y);
+            mass+=w.x*w.y;
+            lo=min(lo,a);
+            hi=max(hi,a);
+        }
+    }
+    if (mass<.00001) lo=0;
+    return sum/max(.00001,mass);
+}
+
+float4 Decay(float4 dye, float2 xy)
+{
+    float recover=(Current.z>0 ? 1-exp(-Current.z*Region.w) : 0);
+    float add=Current.w*(.65+.25*sin(xy.x*.008+xy.y*.004))*recover;
+    float4 val=dye*exp(-Clock.z*Region.w)+float4(FogColor.rgb,1)*add;
+    return max(0,val)*min(1.,6./max(.0001,val.a));
+}
+
+float Div(int2 p)
+{
+    float2 v=Flux(p);
+    return (v.x-Flux(p-int2(1,0)).x)/Cell.x+(v.y-Flux(p-int2(0,1)).y)/Cell.y;
+}
+
+float Jacobi(float4 sides, float4 weights, float div)
+{
+    float4 k=weights/(Cell.xxyy*Cell.xxyy);
+    return (dot(sides,k)-div)/max(1e-8,dot(k,float4(1,1,1,1)));
+}
+
+#if FLOW_FIELD == 6 || FLOW_FIELD == 7
+    // Four true Jacobi sweeps. Load a four-cell halo so the core is independent of group scheduling.
+    #if FLOW_FIELD == 6
+        #define CORE 8
+    #else
+        #define CORE 16
+    #endif
+    #define TILE (CORE+8)
+    groupshared float P0[TILE*TILE];
+    groupshared float P1[TILE*TILE];
+    groupshared float RHS[TILE*TILE];
+    groupshared float Free[TILE*TILE];
+    [numthreads(TILE,TILE,1)]
+    void FieldCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+    {
+        int2 p=int2(group.xy)*CORE+int2(lane.xy)-4;
+        int i=lane.y*TILE+lane.x;
+        int3 at=int3(Bounded(p),0);
+        P0[i]=Pressure.Load(at);
+        RHS[i]=Divergence.Load(at);
+        Free[i]=Open(p)?1:0;
+        GroupMemoryBarrierWithGroupSync();
+        [unroll] for(int r=0;r<4;r++)
+        {
+            bool use=all(lane.xy>r) && all(lane.xy<TILE-1-r);
+            if(use)
+            {
+                float4 w=float4(Free[i-1],Free[i+1],Free[i-TILE],Free[i+TILE]);
+                float4 x=(r&1) ? float4(P1[i-1],P1[i+1],P1[i-TILE],P1[i+TILE])
+                               : float4(P0[i-1],P0[i+1],P0[i-TILE],P0[i+TILE]);
+                float result=Free[i]*Jacobi(x,w,RHS[i]);
+                if(r&1) P0[i]=result;
+                else P1[i]=result;
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        if(all(lane.xy>=4) && all(lane.xy<TILE-4) && Inside(p)) OutScalar[p]=P0[i];
+    }
+#else
+    [numthreads(8,8,1)]
+    void FieldCS(uint3 id : SV_DispatchThreadID)
+    {
+        int2 p=int2(id.xy);
+        if (!Inside(p)) return;
+        float2 pos=Location(p);
+        float2 uv=UV(p);
+        int3 at=int3(p,0);
+        const int2 dx=int2(1,0),dy=int2(0,1);
+        #if FLOW_FIELD == 0
+            // Obstacle pose is independent of the camera. Avoid erasing a thin registered wall.
+            float h=0;
+            [loop] for(int i=0;i<Count;i++)
+            {
+                float2 d=pos-Shape[i].xy;
+                float2 local=float2(dot(d,Axis[i].xy),dot(d,float2(-Axis[i].y,Axis[i].x)));
+                float2 extent=max(Shape[i].zw,.52*Cell.xy);
+                bool occ=Axis[i].w>.5 ? dot(d,d)<=extent.x*extent.x : all(abs(local)<=extent);
+                if (occ) h=max(h,Axis[i].z);
+            }
+            OutScalar[p]=h;
+        #elif FLOW_FIELD == 1
+            float a=Open(p) ? Initial(pos) : 0;
+            OutDye[p]=float4(FogColor.rgb,1)*a;
+            OutVelocity[p]=Open(p) ? FaceMask(p)*Current.xy : 0;
+            OutScalar[p]=0;
+        #elif FLOW_FIELD == 2
+            if(!Open(p)) { OutVelocity[p]=0; return; }
+            float2 moved=Trace(p,-1);
+            float2 v=Faces.SampleLevel(LinearClamp,moved,0);
+            float t=Clock.x;
+            // A divergence-free sum of perpendicular waves plus slow return to the prevailing wind.
+            float2 q=pos*.018;
+            float2 swirl=float2(sin(q.y+.72*t),cos(q.x-.55*t));
+            swirl+=float2(1,-1)*(.48*sin(dot(q,float2(1.45,1.45))+1.41*t));
+            swirl+=float2(-.34,.11)*cos(dot(q,float2(1.2,3.7))-.79*t);
+            v=lerp(Current.xy,v,exp(-Clock.y*Region.w))+swirl*(Clock.w*Region.w);
+            if(FogColor.w>0)
+            {
+                float2 gradient=float2(abs(CurlAt(p+dx))-abs(CurlAt(p-dx)),abs(CurlAt(p+dy))-abs(CurlAt(p-dy)));
+                gradient*=rsqrt(max(1.e-7,dot(gradient,gradient)));
+                float2 force=float2(gradient.y,-gradient.x)*CurlAt(p)*Cell.xy*FogColor.w;
+                v+=clamp(force,-1100.,1100.)*Region.w;
+            }
+            OutVelocity[p]=v*FaceMask(p);
+        #elif FLOW_FIELD == 3
+            if(!Open(p)) { OutVelocity[p]=0; OutDye[p]=0; return; }
+            float2 v=Faces.Load(at);
+            float4 m=Dye.Load(at);
+            [loop] for(int j=0;j<Count;j++)
+            {
+                float2 r=(pos-Brush[j].xy)/max(1.,Brush[j].z);
+                float d=dot(r,r);
+                if(d<2.56)
+                {
+                    float w=exp2(-2.9*d)*saturate((2.56-d)*1.6);
+                    if(Brush[j].w!=0)
+                        w*=.77+.23*sin(5.2*r.x+Brush[j].w+cos(7*r.y+Brush[j].w));
+                    v+=w*(Kick[j].xy+Kick[j].z*float2(-r.y,r.x)+Kick[j].w*r);
+                    float amount=Pigment[j].a*w;
+                    if(amount>=0) m+=float4(Pigment[j].rgb,1)*amount;
+                    else m*=saturate(1.+amount);
+                }
+            }
+            float2 cap=3.95*Cell.xy/Region.w;
+            OutVelocity[p]=clamp(v,-cap,cap)*FaceMask(p);
+            OutDye[p]=max(0,m)*min(1.,6./max(.0001,m.a));
+        #elif FLOW_FIELD == 4
+            OutScalar[p]=Open(p) ? Div(p) : 0;
+        #elif FLOW_FIELD == 5
+            float4 side=float4(Pressure.Load(int3(Bounded(p-dx),0)),Pressure.Load(int3(Bounded(p+dx),0)),
+                               Pressure.Load(int3(Bounded(p-dy),0)),Pressure.Load(int3(Bounded(p+dy),0)));
+            float4 w=float4(Open(p-dx),Open(p+dx),Open(p-dy),Open(p+dy));
+            OutScalar[p]=Open(p) ? Jacobi(side,w,Divergence.Load(at)) : 0;
+        #elif FLOW_FIELD == 8
+            float2 grad=(float2(Pressure.Load(int3(Bounded(p+dx),0)),Pressure.Load(int3(Bounded(p+dy),0)))-Pressure.Load(at))/Cell.xy;
+            OutVelocity[p]=Open(p) ? (Faces.Load(at)-grad)*FaceMask(p) : 0;
+        #elif FLOW_FIELD == 9 || FLOW_FIELD == 12
+            float4 lo,hi;
+            float4 val=ReadDye(Trace(p,-1),false,lo,hi);
+            #if FLOW_FIELD == 12
+                val=Decay(val,pos);
+            #endif
+            OutDye[p]=Open(p) ? val : 0;
+        #elif FLOW_FIELD == 10
+            if (!Open(p)) { OutDye[p]=0; return; }
+            float4 lo,hi;
+            float4 back=ReadDye(Trace(p,1),true,lo,hi);
+            ReadDye(Trace(p,-1),false,lo,hi);
+            float4 corrected=Predictor.Load(at)+.5*(Dye.Load(at)-back);
+            OutDye[p]=Decay(clamp(corrected,lo,hi),pos);
+        #elif FLOW_FIELD == 11
+            OutDiagnostic[p]=float4(Flux(p),Divergence.Load(at),Open(p)?Div(p):0);
+        #elif FLOW_FIELD == 13
+            OutDiagnostic[p]=float4(Solid.Load(at),Pressure.Load(at),Open(p)?FaceMask(p):0);
+        #elif FLOW_FIELD == 14
+            float2 warp=float2(Periodic(uv+.21,4),Periodic(uv-.18,5));
+            float2 q=uv+.145*(warp-.5);
+            float2 octave=float2(Periodic(q,8),Periodic(q+.57,12));
+            q+=.04*(octave-.5);
+            float coarse=Periodic(q,6)*.53+Periodic(q,13)*.31+Periodic(q,24)*.16;
+            float fine=Periodic(q-.45,11)*.53+Periodic(q,23)*.29+Periodic(q,47)*.18;
+            OutDye[p]=float4(coarse,fine,octave);
+        #endif
+    }
+#endif

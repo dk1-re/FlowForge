@@ -1,0 +1,512 @@
+// FlowForge 2.4. Light space is local to each character, in centimeters.
+// Raster uses the bind triangles and the current component-space palette.
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+
+StructuredBuffer<uint4> BindVertices;
+StructuredBuffer<float4> JointRows;
+RWStructuredBuffer<float4> ProjectedOut;
+StructuredBuffer<float4> ProjectedIn;
+StructuredBuffer<uint> CasterIndices;
+float KeySpan;
+
+uint VertexCount;
+float4 OriginScale;
+float3 SideAxis;
+float3 UpAxis;
+float3 KeyAxis;
+
+uint4 UnpackPair(uint a, uint b)
+{
+    return uint4(a & 65535u,a>>16,b & 65535u,b>>16);
+}
+
+[numthreads(64,1,1)]
+void SkinCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if(i>=VertexCount) return;
+    uint4 a=BindVertices[2*i];
+    uint4 b=BindVertices[2*i+1];
+    float4 p=float4(asfloat(a.xyz),1.);
+    uint4 joints=UnpackPair(a.w,b.x);
+    float4 w=float4(UnpackPair(b.y,b.z))*(1./65535.);
+    float3 world=0;
+    [unroll] for(uint j=0;j<4;++j)
+    {
+        uint k=joints[j]*3;
+        world+=w[j]*float3(dot(JointRows[k],p),dot(JointRows[k+1],p),dot(JointRows[k+2],p));
+    }
+    float3 d=world/max(dot(w,1.),.0001)-OriginScale.xyz;
+    float2 xy=float2(dot(SideAxis,d),dot(UpAxis,d))*OriginScale.w;
+    ProjectedOut[i]=float4(xy,.5+dot(KeyAxis,d)/KeySpan,1.);
+}
+
+void CasterVS(uint id : SV_VertexID,out float4 position : SV_Position)
+{
+    position=ProjectedIn[CasterIndices[id]];
+}
+
+void IndexedVS(uint id : SV_VertexID,out float4 position : SV_Position)
+{
+    position=ProjectedIn[id];
+}
+
+float CasterPS(float4 position : SV_Position) : SV_Target0
+{
+    return position.z;
+}
+
+float4x4 ClipToStage;
+int2 ScreenMin;
+int2 ScreenSize;
+
+#include "/Plugin/FlowForge/Public/FlowSolar.ush"
+
+float4 Origins[4];
+float4 EyeIds[4];
+float4 LineTints[4];
+float4 Style[4];
+float4 Feet[24];
+float4 Caps[24];
+float3 CameraPos;
+float ProjectionScale;
+float AtlasInvSize;
+float LightPower;
+float ExposureScale;
+float FlatZ;
+float Softness;
+uint Mode;
+uint Cheap;
+uint CastMask;
+uint VariableFilter;
+uint ActiveCount;
+uint Study;
+Texture2D<float> SceneZ;
+Texture2D<float> CharacterZ;
+Texture2D<uint2> ActorID;
+Texture2D<float> LightA;
+Texture2D<float> LightB;
+Texture2D<float> LightC;
+Texture2D<float> LightD;
+Texture2D<float4> Filtered;
+Texture2D<float4> RawMask;
+Texture2D<float4> Motion;
+
+uint Stencil(int2 p)
+{
+    return ActorID.Load(int3(p,0)) STENCIL_COMPONENT_SWIZZLE;
+}
+
+float4 WorldPosition(int2 pixel,float z)
+{
+    float2 uv=(pixel-ScreenMin+.5)/ScreenSize;
+    float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),z,1),ClipToStage);
+    float viewZ=rcp(max(p.w,1.e-7));
+    return float4(p.xyz*viewZ,viewZ);
+}
+
+
+// A custom-depth ID can exist behind a completely opaque wall. Compare
+// both depths before consuming its surface or exporting debug colours.
+int ActorSlot(int2 p,uint id,float z)
+{
+    if(id==0u) return -1;
+    int slot=id==uint(EyeIds[0].w)?0:id==uint(EyeIds[1].w)?1:
+             id==uint(EyeIds[2].w)?2:id==uint(EyeIds[3].w)?3:-1;
+    float character=CharacterZ.Load(int3(p,0));
+    if(slot<0 || character<=0. || z<=0. || abs(z-character)>.000001+z*.00048) return -1;
+    return slot;
+}
+
+float Facing(float3 world)
+{
+    float3 n=cross(ddy(world),ddx(world));
+    n*=rsqrt(max(dot(n,n),.0000001));
+    n*=dot(n,CameraPos-world)<0.?-1.:1.;
+    return dot(n,KeyAxis);
+}
+
+// Isolate the texture selection outside the PCF kernel. D3D11 cannot
+// dynamically index a descriptor heap. All taps compare in linear cm.
+float DepthTest(Texture2D<float> source,int2 pixel,float depth,float span,float bias,float slope)
+{
+    float blocker=source.Load(int3(pixel,0));
+    float dz=(blocker-depth)*span;
+    return smoothstep(bias,bias+.22+.27*slope,dz);
+}
+
+float Spatial(Texture2D<float> source,float3 world,float4 origin,float cosine,float span,uint cheap)
+{
+    float3 d=world-origin.xyz;
+    float2 uv=.5+float2(dot(SideAxis,d),-dot(UpAxis,d))*(origin.w*.5);
+    if(any(uv<.004)||any(uv>.996)||origin.w<=0.) return 0.;
+    float z=.5+dot(KeyAxis,d)/span;
+    float2 texel=uv/AtlasInvSize-.5;
+    int2 cell=int2(floor(texel));
+    float2 r=frac(texel);
+    float unit=2.*AtlasInvSize/origin.w;
+    float slope=1.-saturate(abs(cosine));
+    float bias=.115+unit*(.42+1.55*slope*slope);
+    float occ=0.;
+    [unroll] for(int y=-1;y<=2;++y)
+    [unroll] for(int x=-1;x<=2;++x)
+    {
+        if(cheap!=0 && (x<0 || y<0 || x>1 || y>1)) continue;
+        float2 delta=abs(float2(x,y)-r);
+        float2 tap=cheap!=0?1.-delta:max(0.,2.-delta)*.25;
+        occ+=tap.x*tap.y*DepthTest(source,cell+int2(x,y),z,span,bias,slope);
+    }
+    return saturate(occ);
+}
+float SelfValue(int slot,float3 world,float cosine,uint cheap)
+{
+    float4 origin=Origins[slot];
+    float span=Style[slot].w;
+    [branch] if(slot==0) return Spatial(LightA,world,origin,cosine,span,cheap);
+    [branch] if(slot==1) return Spatial(LightB,world,origin,cosine,span,cheap);
+    [branch] if(slot==2) return Spatial(LightC,world,origin,cosine,span,cheap);
+    return Spatial(LightD,world,origin,cosine,span,cheap);
+}
+
+float Env(int slot,float3 world)
+{
+    float occ=0.;
+    float3 p=world-float3(0,0,FlatZ);
+    [loop] for(int i=0;i<int(Style[slot].y);++i)
+    {
+        int j=slot*6+i;
+        occ=max(occ,FFSolarBlocker(p,KeyAxis,Feet[j].xyz,Caps[j].xyz,Softness));
+    }
+    return occ;
+}
+
+// A receiver can be well BEHIND the far plane of another local map.
+// Test for a clear texel explicitly and keep the receiver's unclamped z.
+float Mutual(Texture2D<float> source,float3 world,int slot,float cosine)
+{
+    float4 origin=Origins[slot];
+    if(origin.w<=0.) return 0.;
+    float3 d=world-origin.xyz;
+    float2 uv=.5+float2(dot(SideAxis,d),-dot(UpAxis,d))*(origin.w*.5);
+    float span=Style[slot].w;
+    float z=.5+dot(KeyAxis,d)/span;
+    [branch] if(any(uv<=0.) || any(uv>=1.) || z>=1.) return 0.;
+    float2 texel=uv/AtlasInvSize;
+    float unit=2.*AtlasInvSize/origin.w;
+    float bias=.10+unit*(.32+.65*(1.-abs(cosine)));
+    float distanceToBlocker=0.,num=0.;
+    float radius=1.5;
+    [branch] if(VariableFilter!=0)
+    {
+        // Center + an offset cross. Only true blockers contribute to the
+        // estimate, never the zero background or surfaces behind the receiver.
+        const int2 search[5]={int2(0,0),int2(-4,0),int2(4,0),int2(0,-4),int2(0,4)};
+        [unroll] for(int i=0;i<5;++i)
+        {
+            float hit=source.Load(int3(int2(texel)+search[i],0));
+            float dz=(hit-z)*span;
+            float valid=(hit>0. && dz>bias)?1.:0.;
+            distanceToBlocker+=valid*dz;
+            num+=valid;
+        }
+        if(num==0.) return 0.;
+        radius=clamp(.48+Softness*.012*distanceToBlocker/(unit*num),.75,6.25);
+    }
+    // Symmetric, rotated 4x4 grid. Relative weights are fixed in light
+    // space. No stochastic pattern or temporal reuse on a different actor.
+    float v=0.;
+    [unroll] for(int y=0;y<4;++y)
+    [unroll] for(int x=0;x<4;++x)
+    {
+        if(Cheap!=0 && ((x+y)&1)!=0) continue;
+        float2 o=(float2(x,y)-1.5)*.55;
+        o=float2(.89*o.x-.456*o.y,.456*o.x+.89*o.y);
+        float hit=source.Load(int3(int2(floor(texel+radius*o)),0));
+        v+=hit>0.?smoothstep(bias,bias+.43,(hit-z)*span):0.;
+    }
+    return v*(Cheap!=0?.125:.0625);
+}
+float CastValue(int k,float3 world,float cosine)
+{
+    float v=0.;
+    [branch] if((CastMask & 1u)!=0 && k!=0) v=max(v,Mutual(LightA,world,0,cosine));
+    [branch] if((CastMask & 2u)!=0 && k!=1) v=max(v,Mutual(LightB,world,1,cosine));
+    [branch] if((CastMask & 4u)!=0 && k!=2) v=max(v,Mutual(LightC,world,2,cosine));
+    [branch] if((CastMask & 8u)!=0 && k!=3) v=max(v,Mutual(LightD,world,3,cosine));
+    return v;
+}
+
+// Ink stays inside the visible character surface. Nearer samples do not
+// darken the far side of the same crease. Compare in view-centimeter units.
+float InkSample(int2 pixel,uint who,float z,float viewDepth,int2 stepUV,float detail)
+{
+    int2 q=clamp(pixel+stepUV,ScreenMin,ScreenMin+ScreenSize-1);
+    float depth=SceneZ.Load(int3(q,0));
+    uint other=Stencil(q);
+    float gap=(z-depth)*viewDepth/max(depth,.000001);
+    float silhouette=other==who?0.:smoothstep(-1.23,.2,gap);
+    float threshold=1.86+.0043*viewDepth;
+    float crease=smoothstep(threshold,threshold+3.5,gap)*detail;
+    return max(silhouette,crease);
+}
+
+float InkWidth(int2 pixel,uint who,float z,float depth,float face)
+{
+    float scale=clamp(float(ScreenSize.y)/900.,.55,2.65);
+    float pxPerCM=ProjectionScale/max(1.,depth);
+    float width=clamp(.49*scale+.151*pxPerCM,.62,2.23*scale)*(1.-.13*face);
+    float detail=lerp(.57,.22,face);
+    int radius=clamp(int(ceil(width)),1,4);
+    float coverage=0.;
+    [loop] for(int ring=1;ring<=radius;++ring)
+    {
+        float4 samples=float4(
+            InkSample(pixel,who,z,depth,int2(ring,0),detail),
+            InkSample(pixel,who,z,depth,int2(-ring,0),detail),
+            InkSample(pixel,who,z,depth,int2(0,ring),detail),
+            InkSample(pixel,who,z,depth,int2(0,-ring),detail));
+        float response=max(max(samples.x,samples.y),max(samples.z,samples.w));
+        response*=.9+.1*saturate(dot(samples,.55));
+        if(Cheap==0 && ring==1)
+        {
+            float diag=max(
+                max(InkSample(pixel,who,z,depth,int2(1,1),detail),InkSample(pixel,who,z,depth,int2(-1,1),detail)),
+                max(InkSample(pixel,who,z,depth,int2(1,-1),detail),InkSample(pixel,who,z,depth,int2(-1,-1),detail)));
+            response=max(response,diag*saturate(width-.44));
+        }
+        coverage=max(coverage,response*saturate(width+1.-ring));
+    }
+    return coverage;
+}
+
+
+float4 PortraitPS(float4 position : SV_Position) : SV_Target0
+{
+    int2 p=int2(position.xy);
+    float z=SceneZ.Load(int3(p,0));
+    float4 receiver=WorldPosition(p,z);
+    float cosine=Facing(receiver.xyz);
+    uint id=Stencil(p);
+    int slot=ActorSlot(p,id,z);
+    [branch] if(slot<0) return float4(0,0,0,Mode==0?1.:.142);
+    float4 lineStyle=LineTints[slot];
+    float3 toHead=receiver.xyz-EyeIds[slot].xyz;
+    float face=1.-smoothstep(8.25,12.,length(toHead));
+    int3 local=int3(p-ScreenMin,0);
+    float4 filtered=0.;
+    [branch] if(Study!=0u) filtered=Filtered.Load(local);
+    float occ=filtered.r;
+    [branch] if(Study==0u) occ=SelfValue(slot,receiver.xyz,cosine,Cheap);
+    float ink=InkWidth(p,id,z,receiver.w,face);
+    float3 lineColor=lineStyle.rgb;
+    float crossOcc=0.,env=0.;
+    [branch] if(CastMask!=0u) crossOcc=CastValue(slot,receiver.xyz,cosine);
+    [branch] if(Style[slot].y>0. && (Style[slot].z>.5 || Mode==4u || Mode==6u || crossOcc>0.))
+        env=Env(slot,receiver.xyz);
+    float3 paper=float3(.92,.872,.762);
+    if(Mode==1) return float4(lerp(paper,float3(.112,.058,.22),occ)*ExposureScale,0.);
+    if(Mode==2) return float4(lerp(float3(.88,.832,.748),lineColor,ink)*ExposureScale,0.);
+    if(Mode==3)
+    {
+        float3 label=slot==0?float3(1.,.203,.095):slot==1?float3(.085,.71,.99):
+            slot==2?float3(.19,.93,.31):float3(.95,.55,.115);
+        return float4(label*ExposureScale,0.);
+    }
+    if(Mode==4) return float4(lerp(paper,float3(.063,.143,.337),env)*ExposureScale,0.);
+    if(Mode==5) return float4(lerp(paper,float3(.608,.037,.09),crossOcc)*ExposureScale,0.);
+    if(Mode==6) return float4((float3(crossOcc,occ,env)*.97+.018)*ExposureScale,0.);
+    if(Mode==7) return float4(lerp(float3(.8,.05,.056),float3(.05,.8,.45),filtered.a)*ExposureScale,0.);
+    if(Mode==8)
+    {
+        float m=Study==0u?occ:RawMask.Load(local).r;
+        return float4(float3(m,m,m)*ExposureScale,0.);
+    }
+    if(Mode==9)
+    {
+        float4 velocity=Motion.Load(local);
+        float3 visual=velocity.w>0.?float3(saturate(.5+velocity.xy/32.),.22):float3(1.,0.,.28);
+        return float4(visual*ExposureScale,0.);
+    }
+    if(Mode==10) return float4(float3(occ,occ,occ)*ExposureScale,0.);
+
+    float power=saturate(LightPower)*Style[slot].x;
+    float shadow=occ*power*lerp(.16,.44,smoothstep(-.24,.38,cosine))*lerp(1.,.52,face);
+    // Environment occlusion on an authored material has already removed
+    // the key. Avoid a second full darkening in overlapping silhouettes.
+    float borrowed=max(crossOcc*(1.-env),env*Style[slot].z);
+    float attenuation=borrowed*lerp(.37,.68,smoothstep(-.45,.54,cosine))*lerp(1.,.71,face)*power;
+    shadow=saturate(shadow+attenuation*(1.-shadow));
+    float coverage=saturate(ink*lerp(.82,.65,face)*lineStyle.w);
+    float3 color=lerp(shadow*float3(.027,.013,.053)+attenuation*float3(.006,.039,.045),lineColor,coverage);
+    return float4(color*ExposureScale,(1.-shadow)*(1.-coverage));
+}
+
+// 2.3 experiment. Motion is the perspective-correct previous clip
+// position of THIS surface, not the mesh pivot or a camera-only delta.
+StructuredBuffer<float4> PreviousRows;
+float4x4 WorldToClip;
+float4x4 LastClip;
+uint SubjectID;
+
+[numthreads(64,1,1)]
+void MotionCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i=id.x;
+    if(i>=VertexCount) return;
+    uint4 a=BindVertices[2*i];
+    uint4 b=BindVertices[2*i+1];
+    float4 p=float4(asfloat(a.xyz),1.);
+    uint4 joints=UnpackPair(a.w,b.x);
+    float4 w=float4(UnpackPair(b.y,b.z))*(1./65535.);
+    float3 curr=0.,prev=0.;
+    [unroll] for(uint j=0;j<4;++j)
+    {
+        uint k=joints[j]*3;
+        curr+=w[j]*float3(dot(JointRows[k],p),dot(JointRows[k+1],p),dot(JointRows[k+2],p));
+        prev+=w[j]*float3(dot(PreviousRows[k],p),dot(PreviousRows[k+1],p),dot(PreviousRows[k+2],p));
+    }
+    float inv=rcp(max(dot(w,1.),.0001));
+    ProjectedOut[2*i]=mul(float4(curr*inv,1.),WorldToClip);
+    ProjectedOut[2*i+1]=mul(float4(prev*inv,1.),LastClip);
+}
+
+void MotionVS(uint id : SV_VertexID,out float4 pos : SV_Position,out float4 last : TEXCOORD0,out float2 zPair : TEXCOORD1)
+{
+    pos=ProjectedIn[id*2];
+    last=ProjectedIn[id*2+1];
+    zPair=pos.zw;
+}
+
+float4 MotionPS(float4 pos : SV_Position,float4 last : TEXCOORD0,float2 zPair : TEXCOORD1) : SV_Target0
+{
+    int2 p=int2(pos.xy)+ScreenMin;
+    float z=SceneZ.Load(int3(p,0));
+    float cm=zPair.y;
+    float depth=zPair.x/max(cm,.001);
+    // Mask animated material offsets which have no palette-equivalent
+    // motion, and reject through-wall/back-layer fragments.
+    [branch] if(Stencil(p)!=SubjectID || last.w<=.01 || z<=.000001 ||
+        abs(z-depth)*cm/z>.13+.00024*cm) discard;
+    float2 old=(last.xy/last.w*float2(.5,-.5)+.5)*ScreenSize;
+    return float4(old-pos.xy,last.w,SubjectID);
+}
+
+StructuredBuffer<uint> RankTile;
+uint Phase;
+
+float Rank(int2 p,int2 shift)
+{
+    uint2 q=(uint2(p+shift)&31u);
+    uint i=((Phase&15u)*32u+q.y)*32u+q.x;
+    return (((RankTile[i>>2u]>>((i&3u)*8u))&255u)+.5)/256.;
+}
+
+// Four quadrants of the exact 4 x 4 separable tent used by Spatial().
+// Choose one tap per quadrant by its conditional probability; weight
+// the result by that quadrant's mass to avoid widening the footprint.
+float Sparse(Texture2D<float> source,float3 world,float4 origin,float cosine,float span,int2 p)
+{
+    float3 d=world-origin.xyz;
+    float2 uv=.5+float2(dot(SideAxis,d),-dot(UpAxis,d))*(origin.w*.5);
+    if(any(uv<.004)||any(uv>.996)||origin.w<=0.) return 0.;
+    float z=.5+dot(KeyAxis,d)/span;
+    float2 texel=uv/AtlasInvSize-.5;
+    int2 cell=int2(floor(texel));
+    float2 r=frac(texel);
+    float unit=2.*AtlasInvSize/origin.w;
+    float slope=1.-saturate(abs(cosine));
+    float bias=.115+unit*(.42+1.55*slope*slope);
+    float total=0.;
+    [unroll] for(int i=0;i<4;++i)
+    {
+        int2 side=int2(i&1,i>>1);
+        float2 mass=lerp(3.-2.*r,1.+2.*r,float2(side));
+        float2 threshold=lerp(1.-r,1.+r,float2(side))/mass;
+        // A rotated deterministic quadrature uses all four quadrants.
+        // The stochastic modes keep the same support and probabilities.
+        const float2 fixedPoint[4]={float2(.18,.57),float2(.61,.18),float2(.39,.82),float2(.82,.43)};
+        float2 u=Study==1u?fixedPoint[i]:float2(
+            Rank(p,int2(11*i,7*i)),Rank(p,int2(5+9*i,15+5*i)));
+        int2 tap=side*2-1+int2(step(threshold,u));
+        total+=(mass.x*mass.y/16.)*DepthTest(source,cell+tap,z,span,bias,slope);
+    }
+    return saturate(total);
+}
+
+float4 SamplePS(float4 position : SV_Position) : SV_Target0
+{
+    int2 q=int2(position.xy);
+    int2 p=q+ScreenMin;
+    float z=SceneZ.Load(int3(p,0));
+    float4 receiver=WorldPosition(p,z);
+    float cosine=Facing(receiver.xyz);
+    uint id=Stencil(p);
+    int slot=ActorSlot(p,id,z);
+    if(slot<0) return 0.;
+    float4 origin=Origins[slot];
+    float span=Style[slot].w;
+    float occ;
+    [branch] if(Study==7u) occ=SelfValue(slot,receiver.xyz,cosine,0u);
+    else if(slot==0) occ=Sparse(LightA,receiver.xyz,origin,cosine,span,q);
+    else if(slot==1) occ=Sparse(LightB,receiver.xyz,origin,cosine,span,q);
+    else if(slot==2) occ=Sparse(LightC,receiver.xyz,origin,cosine,span,q);
+    else occ=Sparse(LightD,receiver.xyz,origin,cosine,span,q);
+    return float4(occ,receiver.w,id,0.);
+}
+
+Texture2D<float4> PreviousMask;
+float PreviousWeight;
+float LightSimilarity;
+uint CanReuse;
+
+float4 ResolvePS(float4 position : SV_Position) : SV_Target0
+{
+    int2 p=int2(position.xy);
+    float4 here=RawMask.Load(int3(p,0));
+    [branch] if(here.b==0. || CanReuse==0u) return here;
+    float4 mv=Motion.Load(int3(p,0));
+    float2 pf=float2(p)+mv.xy;
+    if(mv.w!=here.b || any(pf<0.) || any(pf>float2(ScreenSize-1))) return here;
+    int2 o=int2(floor(pf));
+    float2 r=frac(pf);
+    float acc=0.,sum=0.;
+    [unroll] for(int k=0;k<4;++k)
+    {
+        int2 shift=int2(k&1,k>>1);
+        float4 old=PreviousMask.Load(int3(min(o+shift,ScreenSize-1),0));
+        float2 bilinear=lerp(1.-r,r,float2(shift));
+        float w=bilinear.x*bilinear.y;
+        if(Study>=4u)
+        {
+            float tolerance=.39+.0027*mv.z;
+            w*=old.b==here.b?1.-smoothstep(tolerance,2.*tolerance,abs(old.g-mv.z)):0.;
+        }
+        acc+=old.r*w;
+        sum+=w;
+    }
+    if(sum<.028) return here;
+    float history=acc/sum;
+    [branch] if(Study>=5u)
+    {
+        float lo=here.r,hi=here.r;
+        [unroll] for(int y=-1;y<=1;++y)
+        [unroll] for(int x=-1;x<=1;++x)
+        {
+            float4 n=RawMask.Load(int3(p+int2(x,y),0));
+            if(here.b==n.b && abs(here.g-n.g)<1.+.006*here.g)
+            {
+                lo=min(lo,n.r); hi=max(hi,n.r);
+            }
+        }
+        history=clamp(history,lo,hi);
+    }
+    float weight=PreviousWeight*saturate(sum*1.1);
+    if(Study>=6u)
+    {
+        float change=smoothstep(.18,.76,abs(here.r-history));
+        float speed=smoothstep(2.,21.,length(mv.xy));
+        weight*=LightSimilarity*(1.-.79*change)*(1.-.48*speed);
+    }
+    return float4(lerp(here.r,history,weight),here.gb,weight);
+}

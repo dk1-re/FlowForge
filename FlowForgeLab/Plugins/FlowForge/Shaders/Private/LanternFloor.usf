@@ -1,0 +1,151 @@
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+#include "/Plugin/FlowForge/Public/FlowLantern.ush"
+
+float4x4 FloorToWorld;
+float3 FloorEye;
+uint FloorMask;
+int2 FloorGrid;          // block side, cells per row
+StructuredBuffer<uint2> FloorTiles;
+
+uint2 FFList(int2 p)
+{
+#if FF_SCREEN_LIST
+    int2 cell=p/FloorGrid.x;
+    return FloorTiles[cell.y*FloorGrid.y+cell.x];
+#else
+    uint count=countbits(FloorMask);
+    return uint2(FloorMask|(FloorMask<<16),count|(count<<5));
+#endif
+}
+int FloorDebug;
+Texture2D FloorAtlas;
+Texture2D FloorTable;
+Texture2D<float> FloorDepth;
+Texture2D FloorA;
+Texture2D FloorB;
+Texture2D FloorC;
+#ifndef FF_ISOLATE
+#define FF_ISOLATE 0
+#endif
+#if FF_ISOLATE
+Texture2D<float> FloorCustom;
+Texture2D<uint2> FloorIDs;
+float4 FloorOwners;
+#endif
+
+float3 FFFloorGGX(FGBufferData g,float3 v,float3 l)
+{
+    float3 n=g.WorldNormal;
+    float nv=max(.035,dot(n,v)),nl=saturate(dot(n,l));
+    float3 h=(v+l)*rsqrt(max(.0001,dot(v+l,v+l)));
+    float nh=saturate(dot(n,h)),vh=saturate(dot(v,h));
+    float a=max(.045,g.Roughness*g.Roughness);
+    float a2=a*a;
+    float d=nh*nh*(a2-1.)+1.;
+    float D=a2/max(.00001,d*d);
+    float k=.5*a;
+    float vis=.25/(lerp(nv,1.,k)*lerp(nl,1.,k));
+    float3 f=g.SpecularColor+(1.-g.SpecularColor)*pow(1.-vh,5.);
+    return (.31831*nl)*(g.DiffuseColor+f*(D*vis));
+}
+
+uint FFInside(float3 ws)
+{
+    uint allLights=FloorMask;
+    uint hit=0u;
+    [loop] while(allLights)
+    {
+        uint k=FFPopLamp(allLights);
+        float4 a=FloorTable.Load(int3(0,k,0));
+        float4 b=FloorTable.Load(int3(1,k,0));
+        float3 d=ws-a.xyz;
+        float r2=dot(d,d),z=dot(d,b.xyz);
+        if(z>4. && r2<a.w*a.w && z*z>r2*b.w*b.w) hit|=1u<<k;
+    }
+    return hit;
+}
+
+float3 FFHeat(uint n,int2 pixel,uint tag)
+{
+    float f=saturate(float(n)/max(4.,float(countbits(FloorMask))));
+    float3 c=lerp(float3(.009,.018,.055),float3(.035,.42,.87),saturate(f*3.));
+    c=lerp(c,float3(.09,1.03,.63),smoothstep(.26,.56,f));
+    c=lerp(c,float3(1.48,.52,.061),smoothstep(.56,.88,f));
+    if((tag&3072u)!=0u) c=float3(1.,.022,.42);
+#if FF_SCREEN_LIST
+    int2 grid=pixel%FloorGrid.x;
+    if(grid.x==0 || grid.y==0) c*=.70;
+#endif
+    return c;
+}
+
+float4 BeamFloorPS(float4 sv:SV_Position):SV_Target0
+{
+    int3 p=int3(sv.xy,0);
+    float4 b=FloorB.Load(p);
+    bool lit=DecodeShadingModelId(b.a)==SHADINGMODELID_DEFAULT_LIT;
+    float depth=FloorDepth.Load(p);
+    bool heat=FloorDebug>=6 && FloorDebug<=8;
+    [branch] if(!heat && (!lit || depth<=.000001))
+    {
+        // Isolated lighting must not inherit the emissive sky, dials or
+        // lamp glass. Keep only the visible registered material output.
+#if FF_ISOLATE
+        uint id=FloorIDs.Load(p) STENCIL_COMPONENT_SWIZZLE;
+        bool keep=depth>1.e-6 && abs(depth-FloorCustom.Load(p))<=max(1.e-6,depth*.0005) &&
+            id!=0u && any(FloorOwners==float(id));
+        return float4(0.,0.,0.,keep?1.:0.);
+#else
+        return 0.;
+#endif
+    }
+    float2 uv=(sv.xy-View.ViewRectMin.xy)*View.ViewSizeAndInvSize.zw;
+    float4 w=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1.),FloorToWorld);
+    float3 ws=w.xyz/max(w.w,1.e-7);
+    int2 local=p.xy-int2(View.ViewRectMin.xy);
+    uint2 list=FFList(local);
+    uint mask=(list.x&65535u)&FloorMask;
+    if(heat)
+    {
+        uint count=FloorDebug==7 ? countbits(FFInside(ws)) : FloorDebug==8 ? (list.y>>5)&31u : list.y&31u;
+        return float4(FFHeat(count,local,list.y)*View.PreExposure,0.);
+    }
+    [branch] if(mask==0u) return 0.;
+    FGBufferData g=DecodeGBufferData(FloorA.Load(p),b,FloorC.Load(p),0.,1.,0.,0.,0.,0u,1.,true,false);
+    float3 view=normalize(FloorEye-ws);
+    float3 sum=0.;
+    [loop] while(mask!=0u)
+    {
+        FFHit o=FFQuery(FloorTable,FloorAtlas,FFPopLamp(mask),ws,g.WorldNormal,0.);
+        [branch] if(o.weight>0. && dot(g.WorldNormal,o.L)>0.)
+            sum+=o.incoming*FFFloorGGX(g,view,o.L)*(FloorDebug==5?1.:o.vis);
+    }
+    return float4(max(0.,sum)*View.PreExposure,0.);
+}
+
+// A diagnostic draw on selected frames only. The full-mask evaluator is
+// independent of the list. Also probe twelve positions in the transparent
+// interval, including the near and far ends, for missing fog candidates.
+float4 BeamCoveragePS(float4 sv:SV_Position):SV_Target0
+{
+    int2 pixel=int2(sv.xy);
+    float2 uv=sv.xy*View.ViewSizeAndInvSize.zw;
+    float depth=FloorDepth.Load(int3(pixel+int2(View.ViewRectMin.xy),0));
+    float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1.),FloorToWorld);
+    float3 ws=p.xyz/max(p.w,1.e-7);
+    uint2 lists=FFList(pixel);
+    uint s=lists.x&65535u,air=lists.x>>16;
+    uint actual=FFInside(ws);
+    uint flags=(lists.y>>10)&3u;
+    if((actual&~s)!=0u) flags|=4u;
+    float3 span=ws-FloorEye;
+    span*=min(1.,4000./max(.01,length(span)));
+    [loop] for(int k=0;k<12;++k)
+    {
+        float3 at=FloorEye+span*(float(k)/11.);
+        if((FFInside(at)&~air)!=0u) flags|=8u;
+    }
+    return float4(countbits(s),countbits(air),countbits(actual),flags);
+}

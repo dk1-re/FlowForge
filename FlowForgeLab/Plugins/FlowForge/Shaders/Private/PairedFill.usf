@@ -1,0 +1,44 @@
+// FlowForge. Fuse two non-shadowing fill lights on the gallery's
+// isotropic DefaultLit opaque surfaces. Reuse UE 5.6's own area-light
+// and BRDF helpers, with a single GBuffer decode and additive RGB write.
+#include "/Engine/Public/Platform.ush"
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+#define SUPPORT_CONTACT_SHADOWS 0
+#include "/Engine/Private/DeferredLightingCommon.ush"
+
+Texture2D FillA;
+Texture2D FillB;
+Texture2D FillC;
+float4 FillAxis[2];
+float4 FillEnergy[2];
+
+float3 FillBRDF(FGBufferData g,float3 v,float4 direction,float3 flux)
+{
+    FCapsuleLight source=(FCapsuleLight)0;
+    source.LightPos[0]=direction.xyz;
+    source.LightPos[1]=direction.xyz;
+    source.Radius=direction.w;
+    source.DistBiasSqr=1.;
+    FAreaLightIntegrateContext ctx=CreateCapsuleIntegrateContext(g.Roughness,g.WorldNormal,v,source,false);
+    FShadowTerms shadow=(FShadowTerms)0;
+    shadow.SurfaceShadow=1.;
+    FDirectLighting lit=DefaultLitBxDF(g,g.WorldNormal,v,ctx.L,ctx.Falloff,ctx.NoL,ctx.AreaLight,shadow);
+    return flux*(lit.Diffuse+lit.Specular);
+}
+
+float4 ApplyFillPS(float4 position:SV_POSITION):SV_Target0
+{
+    int3 p=int3(position.xy,0);
+    float4 b=FillB.Load(p);
+    [branch] if(DecodeShadingModelId(b.a)!=SHADINGMODELID_DEFAULT_LIT) return 0.;
+    FGBufferData g=DecodeGBufferData(FillA.Load(p),b,FillC.Load(p),0.,1.,0.,0.,0.,0u,1.,true,false);
+    // The two authored materials have no anisotropy, thin transmission,
+    // clearcoat, AO or subsurface split. The key still uses UE's CSM.
+    g.SelectiveOutputMask=0u;
+    float2 uv=(position.xy-View.ViewRectMin.xy)*View.ViewSizeAndInvSize.zw;
+    float2 ndc=uv*float2(2,-2)+float2(-1,1);
+    float3 v=-normalize(mul(float4(ndc,1.,0.),View.ScreenToTranslatedWorld).xyz);
+    float3 sum=FillBRDF(g,v,FillAxis[0],FillEnergy[0].rgb)+FillBRDF(g,v,FillAxis[1],FillEnergy[1].rgb);
+    return float4(sum*View.PreExposure,0.);
+}
