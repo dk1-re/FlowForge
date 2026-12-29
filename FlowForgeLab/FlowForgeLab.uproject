@@ -1,0 +1,60 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "5.6",
+    "Category": "Rendering",
+    "Description": "FlowForge 3.0 | Budgeted spotlight shadows, character motion and interactive mist for Unreal Engine 5.6.1",
+    "Modules": [
+        {
+            "Name": "FlowForgeLab",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        },
+        {
+            "Name": "FlowTools",
+            "Type": "Editor",
+            "LoadingPhase": "Default"
+        }
+    ],
+    "Plugins": [
+        {
+            "Name": "FlowForge",
+            "Enabled": true
+        },
+        {
+            "Name": "UEFluid2DSample",
+            "Enabled": true
+        },
+        {
+            "Name": "ProceduralMeshComponent",
+            "Enabled": true
+        },
+        {
+            "Name": "RenderDocPlugin",
+            "Enabled": true
+        },
+        {
+            "Name": "Bridge",
+            "Enabled": false
+        },
+        {
+            "Name": "Fab",
+            "Enabled": false
+        },
+        {
+            "Name": "UdpMessaging",
+            "Enabled": false
+        },
+        {
+            "Name": "TcpMessaging",
+            "Enabled": false
+        },
+        {
+            "Name": "AndroidFileServer",
+            "Enabled": false
+        },
+        {
+            "Name": "OpenXR",
+            "Enabled": false
+        }
+    ]
+}
