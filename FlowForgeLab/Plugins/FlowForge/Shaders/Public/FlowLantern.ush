@@ -1,0 +1,136 @@
+#ifndef FLOW_LANTERN_USH
+#define FLOW_LANTERN_USH
+
+// Reverse depth. Clamp each gather to its own tile, including the two
+// half-texels on a boundary. Compare before doing the bilinear filtering.
+float FFPCF(Texture2D atlas,float3 tile,float2 uv,float compare)
+{
+    float2 p=clamp(uv*tile.z-.5,0.,tile.z-1.);
+    int2 lo=int2(p)+int2(tile.xy);
+    int2 hi=min(lo+1,int2(tile.xy)+int(tile.z)-1);
+    float2 f=frac(p);
+    float4 taps=float4(atlas.Load(int3(lo,0)).x,atlas.Load(int3(hi.x,lo.y,0)).x,
+                       atlas.Load(int3(lo.x,hi.y,0)).x,atlas.Load(int3(hi,0)).x);
+    float4 vis=step(taps,compare);
+    float2 row=lerp(vis.xz,vis.yw,f.x);
+    return lerp(row.x,row.y,f.y);
+}
+
+float FFRailSun(Texture2D atlas,float3 ws,float3 sun,float3 center,float3 plate)
+{
+    if(plate.x<1.) return 1.;
+    float3 u=normalize(cross(abs(sun.z)>.99?float3(0,1,0):float3(0,0,1),sun));
+    float3 v=cross(sun,u);
+    float3 d=ws-center;
+    float2 ndc=float2(dot(d,u),dot(d,v))/plate.y;
+    float dist=dot(d,sun);
+    if(any(abs(ndc)>1.) || abs(dist)>=4096.) return 1.;
+    float2 uv=ndc*float2(.5,-.5)+.5;
+    float bias=.32+.18*plate.y/plate.x;
+    return FFPCF(atlas,float3(0.,0.,plate.x),uv,.5+(dist+bias)*(1./8192.));
+}
+// Per-light header. X indexes one of six float4 columns. Y is a persistent
+// fixture slot (0..15); this layout is shared by the material and RDG.
+// position/range, axis/cosOuter, right/cotOuter, up/invCosRamp,
+// linear energy/importance, tileOrigin/size/state. Tile size 0 disables
+// visibility alone. Lighting is never disabled by a missing shadow map.
+struct FFHit
+{
+    float3 L;
+    float3 incoming;
+    float weight;
+    float vis;
+};
+uint FFPopLamp(inout uint mask)
+{
+    uint id=firstbitlow(mask);
+    mask&=mask-1u;
+    return id;
+}
+
+FFHit FFQuery(Texture2D table,Texture2D atlas,uint i,float3 ws,float3 normal,float fog)
+{
+    FFHit o=(FFHit)0;
+    float4 a=table.Load(int3(0,i,0));
+    float3 d=ws-a.xyz;
+    float r2=max(.0001,dot(d,d));
+    float scale=saturate(1.-r2/(a.w*a.w));
+    [branch] if(scale<=0.) return o;
+    float4 axis=table.Load(int3(1,i,0));
+    float z=dot(d,axis.xyz);
+    float inv=rsqrt(r2);
+    float c=z*inv-axis.w;
+    [branch] if(c<=0. || z<=4.) return o;
+    float4 top=table.Load(int3(3,i,0));
+    float angle=saturate(c*top.w);
+    // Smooth inner/outer cone, a finite source core, distance falloff and
+    // a C1 window to zero at the range limit. The RGB scale is scene-linear.
+    o.L=-d*inv;
+    o.weight=angle*angle*(3.-2.*angle)*scale*scale*(65636.0/(r2+3136.));
+    o.incoming=table.Load(int3(4,i,0)).rgb*o.weight;
+    float3 tile=table.Load(int3(5,i,0)).xyz;
+    o.vis=1.;
+    [branch] if(tile.z>.5)
+    {
+        float4 side=table.Load(int3(2,i,0));
+        float2 uv=float2(dot(d,side.xyz),dot(d,top.xyz))*(side.w/z)*float2(.5,-.5)+.5;
+        // Reverse perspective z. Offset in world units scales with the footprint.
+        float footprint=2.*z/(tile.z*side.w);
+        float bias=.38+footprint*lerp(1.3-.85*saturate(dot(o.L,normal)),.42,fog);
+        float comp=4./max(4.,z-bias);
+        if(fog>.5)
+        {
+            int2 p=int2(tile.xy+clamp(floor(uv*tile.z),0.,tile.z-1.));
+            o.vis=step(atlas.Load(int3(p,0)).r,comp);
+        }
+        else o.vis=FFPCF(atlas,tile,uv,comp);
+    }
+    return o;
+}
+
+float3 FFCharacterLamps(Texture2D table,Texture2D atlas,float3 emit,float3 ws,
+    float3 n,float3 eye,float3 base,float3 head,float part,float iris,float finish)
+{
+    float3 result=0.;
+    uint mask=uint(emit.x+.5);
+    [loop] while(mask!=0u)
+    {
+        uint i=FFPopLamp(mask);
+        FFHit o=FFQuery(table,atlas,i,ws,n,0.);
+        if(o.weight<=.0001) continue;
+        float3 l=o.L;
+        float3 h=(eye+l)*rsqrt(max(.001,dot(eye+l,eye+l)));
+        float nl=dot(n,l),nh=saturate(dot(n,h));
+        float nv=saturate(dot(n,eye));
+        float graz=smoothstep(.57,.97,1.-nv);
+        float wrap=smoothstep(-.22,.19,nl);
+        float3 response=base*(.36+.4*saturate(nl))*wrap;
+        float3 dye=sqrt(base+.02);
+        if(part==0. || part==3.)
+        {
+            float forward=part==0.?smoothstep(-.42,.59,dot(head,l)):wrap;
+            float key=smoothstep(-.42,.52,nl);
+            response=base*(.18*forward+.41*key+.175*saturate(nl))*float3(1.08,.91,.87);
+            response+=.062*smoothstep(.71,.9,nh);
+            response+=iris*(base*(.17+.27*forward)+1.54*pow(nh,132.));
+        }
+        else if(part==1.)
+        {
+            float3 fiber=normalize(head-n*dot(n,head)+float3(.0001,.0002,0.));
+            float band=dot(h,fiber)-.17;
+            response+=dye*(.25*exp2(-band*band*56.)+.29*pow(nh,46.))*wrap;
+            response+=graz*float3(.26,.2,.18)*smoothstep(-.25,.5,nl);
+        }
+        else if(part==4. || part==5.)
+        {
+            response+=dye*(1.7*pow(nh,94.)+.33*pow(nh,19.)+.17*graz);
+        }
+        else
+        {
+            response+=dye*(.08*graz+(.09+.14*finish)*pow(nh,32.))*wrap;
+        }
+        result+=response*o.incoming*(emit.z==5.?1.:o.vis);
+    }
+    return result;
+}
+#endif

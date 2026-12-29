@@ -1,0 +1,52 @@
+// Visibility from registered, vertical cylinders and oriented boxes.
+// A = center XY, signed radius (negative for box half-X).
+// B = box half-Y, height, yaw in radians. Base and height are in cm.
+// Project the solar disc onto the closest boundary and test the cap as
+// well as the footprint. The light points FROM the receiver TO the source.
+#ifndef FLOWFORGE_SOLAR_USH
+#define FLOWFORGE_SOLAR_USH
+float FFSolarBlocker(float3 p,float3 toSun,float3 a,float3 b,float softness)
+{
+    if (a.z==0. || b.y<=0. || toSun.z<=0. || p.z>b.y+48.) return 0.;
+    float2 c=a.xy-p.xy;
+    float h=max(.00001,length(toSun.xy));
+    float2 ray=toSun.xy/h;
+    float across=abs(dot(c,float2(-ray.y,ray.x)));
+    float t=dot(c,ray);
+    float radius=abs(a.z);
+    float sideMargin=radius-across;
+    float nearHit,farHit;
+    if(a.z>0.)
+    {
+        float span=sqrt(max(0.,radius*radius-across*across));
+        nearHit=t-span;
+        farHit=t+span;
+    }
+    else
+    {
+        float s,co;
+        sincos(b.z,s,co);
+        float2 x=float2(co,s),y=float2(-s,co);
+        float2 d=float2(dot(x,ray),dot(y,ray));
+        float2 center=float2(dot(c,x),dot(c,y));
+        float2 extent=float2(radius,b.x);
+        float2 inv=(step(0.,d)*2.-1.)/max(abs(d),.0001);
+        float2 mid=center*inv;
+        float2 span=extent*abs(inv);
+        nearHit=max(mid.x-span.x,mid.y-span.y);
+        farHit=min(mid.x+span.x,mid.y+span.y);
+        sideMargin=dot(extent,abs(d.yx))-across;
+        if(h<=.00002) return (all(abs(center)<=extent)&&p.z<b.y)?1.:0.;
+    }
+    if(h<=.00002) return (length(c)<=radius&&p.z<b.y)?1.:0.;
+    // Use a lateral fade at the silhouette, without narrowing it twice
+    // when the closest point on a round column is just outside the disc.
+    float entrance=max(nearHit,0.);
+    float dist=entrance/h;
+    float width=clamp(.026*dist*softness,.24,24.);
+    float marginTop=(b.y-p.z)*h-entrance*toSun.z;
+    float marginBase=p.z*h+farHit*toSun.z;
+    float margin=min(min(sideMargin,farHit),min(marginTop,marginBase));
+    return smoothstep(-width,width,margin);
+}
+#endif
